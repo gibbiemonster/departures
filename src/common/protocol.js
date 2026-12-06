@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-var protocol = require("../common/protocol.json");
+var protocol = require("./protocol.json");
 
 var flat = {};
 

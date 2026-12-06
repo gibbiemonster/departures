@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-var Promise = require("bluebird");
 var P = require("./protocol");
 var api = require("./api");
 var colors = require("./colors");
@@ -225,10 +224,11 @@ function buildRow(d, stop, minutes, cancelled, meters, extra, then, bw) {
     return row;
 }
 
-function locate() {
+// The geolocation API is callback-based, so this is the one place a Promise is built by hand.
+async function locate() {
     var where = settings.location();
     if (!where.gps) {
-        return Promise.resolve({ lat: where.lat, lng: where.lng });
+        return { lat: where.lat, lng: where.lng };
     }
     return new Promise(function (resolve, reject) {
         if (typeof navigator === "undefined" || !navigator.geolocation) {
@@ -287,11 +287,10 @@ function nearbyRows(data) {
     return rows;
 }
 
-function data() {
-    return locate().then(function (position) {
-        var query = NEARBY_QUERY.replace("%WINDOW%", settings.windowIso());
-        return api.gql(query, { lat: position.lat, lon: position.lng, radius: settings.radiusMeters() });
-    }).then(nearbyRows);
+async function data() {
+    var position = await locate();
+    var query = NEARBY_QUERY.replace("%WINDOW%", settings.windowIso());
+    return nearbyRows(await api.gql(query, { lat: position.lat, lon: position.lng, radius: settings.radiusMeters() }));
 }
 
 function visitKey(r) {
@@ -312,21 +311,19 @@ function routeField(id) {
     return "route(id: " + JSON.stringify(id) + ") { " + api.ROUTE_FIELDS + " }";
 }
 
-function fetchVisits(requests, routeIds) {
+async function fetchVisits(requests, routeIds) {
     var lists = unique(requests, visitKey);
     routeIds = unique(routeIds);
     var batches = api.chunks(lists, VISIT_BATCH);
     if (batches.length === 0 && routeIds.length > 0) batches.push([]);
     var found = { visits: {}, routes: {} };
-    return Promise.all(batches.map(function (batch, b) {
+    await Promise.all(batches.map(async function (batch, b) {
         var routes = b === 0 ? routeIds : [];
-        return api.aliased({ s: batch.map(visitsField), r: routes.map(routeField) }).then(function (result) {
-            batch.forEach(function (r, j) { found.visits[visitKey(r)] = result.s[j] || null; });
-            routes.forEach(function (id, j) { found.routes[id] = result.r[j]; });
-        });
-    })).then(function () {
-        return found;
-    });
+        var result = await api.aliased({ s: batch.map(visitsField), r: routes.map(routeField) });
+        batch.forEach(function (r, j) { found.visits[visitKey(r)] = result.s[j] || null; });
+        routes.forEach(function (id, j) { found.routes[id] = result.r[j]; });
+    }));
+    return found;
 }
 
 function connectionRequests(c) {
@@ -350,7 +347,7 @@ function connectionRouteIds(c) {
     return ids;
 }
 
-function solveConnection(c, requests, found) {
+async function solveConnection(c, requests, found) {
     var stops = {};
     Object.keys(requests).forEach(function (k) { stops[k] = found.visits[visitKey(requests[k])] || null; });
     function arrivals(name) {
@@ -371,7 +368,7 @@ function solveConnection(c, requests, found) {
         return { connection: c, stops: stops, routes: found.routes, result: result, now: now };
     }
     var first = connections.solve(c, data, now);
-    if (first.status !== connections.PENDING) return Promise.resolve(finish(first));
+    if (first.status !== connections.PENDING) return finish(first);
 
     var change = { id: c.legs[0].alightStopId, stationId: stops.arr1.parentStation && stops.arr1.parentStation.id };
     var leaves = {};
@@ -380,17 +377,17 @@ function solveConnection(c, requests, found) {
         if (d.trip && when) leaves[d.trip.id] = when.time;
     });
     var fields = first.needs.map(function (id) { return "trip(id: " + JSON.stringify(id) + ") { " + CHECK_TRIP_FIELDS + " }"; });
-    return api.aliased({ t: fields }).then(function (answer) {
+    try {
+        var answer = await api.aliased({ t: fields });
         first.needs.forEach(function (id, i) {
             var trip = answer.t[i];
             data.trips[id] = trip ? connections.arrivalInTrip(trip.stops, change, leaves[id] || 0) : "error";
         });
-    }, function (err) {
+    } catch (err) {
         console.log("Connection check error: " + err);
         first.needs.forEach(function (id) { data.trips[id] = "error"; });
-    }).then(function () {
-        return finish(connections.solve(c, data, now));
-    });
+    }
+    return finish(connections.solve(c, data, now));
 }
 
 function legRoutes(solved, legIndex) {
@@ -575,11 +572,11 @@ function favoriteRows(saved, perRow, found, solved) {
     return rows;
 }
 
-function favoritesData() {
+async function favoritesData() {
     var saved = favorites.all();
     if (saved.length === 0) {
         favs = { trips: [], entities: [], credits: [], saved: [], legTrips: [], legEntities: [] };
-        return Promise.resolve([]);
+        return [];
     }
     var requests = [];
     var routeIds = [];
@@ -594,29 +591,25 @@ function favoritesData() {
         routeIds.push(entry.routeId);
         return departuresAt(entry.stopId);
     });
-    return fetchVisits(requests, routeIds).then(function (found) {
-        return Promise.all(saved.map(function (entry, i) {
-            return favorites.isConnection(entry) ? solveConnection(entry, perRow[i], found) : null;
-        })).then(function (solved) {
-            return favoriteRows(saved, perRow, found, solved);
-        });
-    });
+    var found = await fetchVisits(requests, routeIds);
+    var solved = await Promise.all(saved.map(function (entry, i) {
+        return favorites.isConnection(entry) ? solveConnection(entry, perRow[i], found) : null;
+    }));
+    return favoriteRows(saved, perRow, found, solved);
 }
 
-function connectionData(row) {
+async function connectionData(row) {
     var entry = favs.saved[row];
-    if (!entry || !favorites.isConnection(entry)) return Promise.reject("No connection in row " + row);
+    if (!entry || !favorites.isConnection(entry)) throw "No connection in row " + row;
     var lists = connectionRequests(entry);
-    return fetchVisits(values(lists), connectionRouteIds(entry)).then(function (found) {
-        return solveConnection(entry, lists, found);
-    }).then(function (solved) {
-        if (favs.saved[row] === entry) {
-            var legs = connectionLegs(solved);
-            favs.legTrips[row] = legs.trips;
-            favs.legEntities[row] = legs.entities;
-        }
-        return connectionDetail(solved);
-    });
+    var found = await fetchVisits(values(lists), connectionRouteIds(entry));
+    var solved = await solveConnection(entry, lists, found);
+    if (favs.saved[row] === entry) {
+        var legs = connectionLegs(solved);
+        favs.legTrips[row] = legs.trips;
+        favs.legEntities[row] = legs.entities;
+    }
+    return connectionDetail(solved);
 }
 
 function connectionLeg(list, index) {
@@ -653,54 +646,53 @@ function isTripStop(stop, trip) {
     return stop.name === trip.stopName;
 }
 
-function tripStops(index) {
+async function tripStops(index) {
     var trip = index >= P.CONNECTION_INDEX_BASE ? connectionLeg(favs.legTrips, index)
         : index >= P.FAVORITE_INDEX_BASE ? favs.trips[index - P.FAVORITE_INDEX_BASE] : nearby.trips[index];
     if (!trip || !trip.id) {
-        return Promise.resolve({ vehicle: "", stops: [] });
+        return { vehicle: "", stops: [] };
     }
-    return api.gql(TRIP_QUERY, { id: trip.id }).then(function (data) {
-        var node = data.trip;
-        if (!node || !node.stops) return { vehicle: "", stops: [] };
-        var v = node.vehicle;
-        var onTrip = v && v.trip && v.trip.id === trip.id && typeof v.currentStopSequence === "number";
-        var seq = onTrip ? v.currentStopSequence : null;
-        var now = Date.now();
-        var upcoming = node.stops.filter(function (s) {
-            if (typeof seq === "number") return s.stopSequence >= seq;
-            var t = Date.parse((s.arrival.estimated || s.arrival.scheduled) || "");
-            return !isNaN(t) && t >= now - 60000;
-        });
-
-        var previous = 0;
-        var stops = upcoming.slice(0, P.MAX_TRIP_STOPS).map(function (s, j) {
-            var minutes = minutesUntil(s.arrival.estimated || s.arrival.scheduled);
-            minutes = minutes === null ? 0 : minutes;
-            if (j > 0) minutes = Math.max(minutes, previous, 1);
-            previous = minutes;
-            var here = j === 0 && onTrip;
-            return {
-                name: placeName(s.stop),
-                minutes: minutes,
-                flags: (isTripStop(s.stop, trip) ? P.TRIP_STOP_MINE : 0) |
-                    (here ? P.TRIP_STOP_VEHICLE : 0) |
-                    (here && v.currentStatus === "STOPPED_AT" ? P.TRIP_STOP_STOPPED : 0)
-            };
-        });
-        var vehicle = "";
-        if (onTrip) {
-            var lead = null;
-            (v.carriages || []).forEach(function (c) {
-                if (c.label && (!lead || c.sequence < lead.sequence)) lead = c;
-            });
-            vehicle = lead ? String(lead.label) : (v.number ? String(v.number) : "");
-        }
-        return { vehicle: vehicle ? "#" + vehicle.substring(0, 7) : "", stops: stops };
+    var data = await api.gql(TRIP_QUERY, { id: trip.id });
+    var node = data.trip;
+    if (!node || !node.stops) return { vehicle: "", stops: [] };
+    var v = node.vehicle;
+    var onTrip = v && v.trip && v.trip.id === trip.id && typeof v.currentStopSequence === "number";
+    var seq = onTrip ? v.currentStopSequence : null;
+    var now = Date.now();
+    var upcoming = node.stops.filter(function (s) {
+        if (typeof seq === "number") return s.stopSequence >= seq;
+        var t = Date.parse((s.arrival.estimated || s.arrival.scheduled) || "");
+        return !isNaN(t) && t >= now - 60000;
     });
+
+    var previous = 0;
+    var stops = upcoming.slice(0, P.MAX_TRIP_STOPS).map(function (s, j) {
+        var minutes = minutesUntil(s.arrival.estimated || s.arrival.scheduled);
+        minutes = minutes === null ? 0 : minutes;
+        if (j > 0) minutes = Math.max(minutes, previous, 1);
+        previous = minutes;
+        var here = j === 0 && onTrip;
+        return {
+            name: placeName(s.stop),
+            minutes: minutes,
+            flags: (isTripStop(s.stop, trip) ? P.TRIP_STOP_MINE : 0) |
+                (here ? P.TRIP_STOP_VEHICLE : 0) |
+                (here && v.currentStatus === "STOPPED_AT" ? P.TRIP_STOP_STOPPED : 0)
+        };
+    });
+    var vehicle = "";
+    if (onTrip) {
+        var lead = null;
+        (v.carriages || []).forEach(function (c) {
+            if (c.label && (!lead || c.sequence < lead.sequence)) lead = c;
+        });
+        vehicle = lead ? String(lead.label) : (v.number ? String(v.number) : "");
+    }
+    return { vehicle: vehicle ? "#" + vehicle.substring(0, 7) : "", stops: stops };
 }
 
 
-function loadAlerts() {
+async function loadAlerts() {
     var rows = nearby.entities;
     var entities = [];
     rows.forEach(function (r) {
@@ -709,19 +701,17 @@ function loadAlerts() {
     });
     entities = unique(entities, function (e) { return e.kind + e.id; });
     var byEntity = {};
-    return Promise.all(api.chunks(entities, ALERT_BATCH).map(function (batch) {
+    await Promise.all(api.chunks(entities, ALERT_BATCH).map(async function (batch) {
         var fields = batch.map(function (e) { return e.kind + "(id: " + JSON.stringify(e.id) + ") { id " + alerts.ALERT_FIELDS + " }"; });
-        return api.aliased({ e: fields }).then(function (result) {
-            batch.forEach(function (e, j) {
-                var node = result.e[j];
-                byEntity[e.kind + e.id] = (node && node.alerts) || [];
-            });
+        var result = await api.aliased({ e: fields });
+        batch.forEach(function (e, j) {
+            var node = result.e[j];
+            byEntity[e.kind + e.id] = (node && node.alerts) || [];
         });
-    })).then(function () {
-        alerts.setRows(rows.map(function (r) {
-            return alerts.forRow(byEntity["route" + r.routeId], r.routeName, byEntity["stop" + r.stopId], r.stopName);
-        }));
-    });
+    }));
+    alerts.setRows(rows.map(function (r) {
+        return alerts.forRow(byEntity["route" + r.routeId], r.routeName, byEntity["stop" + r.stopId], r.stopName);
+    }));
 }
 
 module.exports = {

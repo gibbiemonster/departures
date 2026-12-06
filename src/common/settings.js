@@ -16,7 +16,7 @@
 
 var P = require("./protocol");
 
-var DEV_MODE = false; // TODO: you will forget this when you publish
+var DEV_MODE = true; // TODO: you will forget this when you publish
 
 var RADIUS = [
     { meters: 250, label: "250 m" },
@@ -40,7 +40,8 @@ var LOCATIONS = [
     { name: "Phoenix Van Buren", lat: 33.4513, lng: -112.0735 },
     { name: "Rochester", lat: 43.1538687, lng: -77.6062194},
     { name: "Gatineau Costco", lat: 45.4749864, lng: -75.70049594},
-    { name: "Sofia BG", lat: 42.6972122, lng: 23.3211111}
+    { name: "Sofia BG", lat: 42.6972122, lng: 23.3211111},
+    { name: "Lansing MI", lat: 42.732535, lng: -84.555534},
 ];
 
 var DEFAULTS = { radius: 1, window: 1, location: 1, walk: true, crowding: true };

@@ -14,13 +14,15 @@
  * limitations under the License.
  */
 
-var P = require("./protocol");
-var api = require("./api");
+require("./errors");
+require("./fetch");
+var P = require("../common/protocol");
+var api = require("../common/api");
 var sender = require("./sender");
-var transit = require("./transit");
-var settings = require("./settings");
-var alerts = require("./alerts");
-var favorites = require("./favorites");
+var transit = require("../common/transit");
+var settings = require("../common/settings");
+var alerts = require("../common/alerts");
+var favorites = require("../common/favorites");
 
 var CONFIG_URL = api.ROOT + "/config/";
 
@@ -36,51 +38,69 @@ var nearbyLoad = latestOnly();
 var favoritesLoad = latestOnly();
 var connectionLoad = latestOnly();
 
-function load() {
+async function loadAlerts(current) {
+    try {
+        await transit.loadAlerts();
+        if (current()) sender.sendAlertsUpdate(alerts.summary());
+    } catch (err) {
+        console.log("Alerts error: " + err);
+    }
+}
+
+async function load() {
     var current = nearbyLoad();
     sender.clearQueue("nearby");
     sender.sendReset();
-    transit.data().then(function (rows) {
+    try {
+        var rows = await transit.data();
         if (!current()) return;
         if (rows.length === 0) {
             sender.sendError("No departures nearby");
             return;
         }
         sender.sendStops(rows, transit.attribution());
-        transit.loadAlerts().then(function () {
-            if (current()) sender.sendAlertsUpdate(alerts.summary());
-        }).catch(function (err) {
-            console.log("Alerts error: " + err);
-        });
-    }).catch(function (err) {
+        loadAlerts(current);
+    } catch (err) {
         if (!current()) return;
         console.log("Error: " + err);
         sender.sendError(String(err).indexOf("No location") === 0 ? "No location" : "Couldn't load");
-    });
+    }
 }
 
-function loadFavorites() {
+async function loadFavorites() {
     var current = favoritesLoad();
     sender.clearQueue("favorites");
-    transit.favoritesData().then(function (rows) {
+    try {
+        var rows = await transit.favoritesData();
         if (current()) sender.sendFavorites(rows, transit.favoritesAttribution());
-    }).catch(function (err) {
+    } catch (err) {
         if (!current()) return;
         console.log("Favorites error: " + err);
         sender.sendFavoritesError("Couldn't load favorites");
-    });
+    }
 }
 
-function loadConnection(row) {
+async function loadConnection(row) {
     var current = connectionLoad();
     sender.clearQueue("connections");
-    transit.connectionData(row).then(function (detail) {
+    try {
+        var detail = await transit.connectionData(row);
         if (current()) sender.sendConnectionDetail(row, detail);
-    }).catch(function (err) {
+    } catch (err) {
         if (!current()) return;
         console.log("Connection error: " + err);
         sender.sendConnectionError(row, "Couldn't load");
-    });
+    }
+}
+
+async function loadTrip(index) {
+    try {
+        var trip = await transit.tripStops(index);
+        sender.sendTripStops(trip.stops, trip.vehicle);
+    } catch (err) {
+        console.log("Trip error: " + err);
+        sender.sendTripStops([], "");
+    }
 }
 
 function sendConfig() {
@@ -98,12 +118,7 @@ Pebble.addEventListener("appmessage", function (e) {
         return payload.hasOwnProperty(key);
     }
     if (has("RequestTrip")) {
-        transit.tripStops(payload.RequestTrip).then(function (trip) {
-            sender.sendTripStops(trip.stops, trip.vehicle);
-        }).catch(function (err) {
-            console.log("Trip error: " + err);
-            sender.sendTripStops([], "");
-        });
+        loadTrip(payload.RequestTrip);
     }
     if (has("RequestAlerts")) {
         sender.sendAlertList(alerts.list(payload.RequestAlerts));
@@ -133,11 +148,13 @@ Pebble.addEventListener("appmessage", function (e) {
     }
 });
 
-Pebble.addEventListener("showConfiguration", function () {
-    api.token().then(openConfig, function (err) {
+Pebble.addEventListener("showConfiguration", async function () {
+    try {
+        openConfig(await api.token());
+    } catch (err) {
         console.log("No API token for the settings page: " + err);
         openConfig(null);
-    });
+    }
 });
 
 function openConfig(token) {

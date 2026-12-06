@@ -22,11 +22,23 @@ PROTOCOL = 'src/common/protocol.json'
 PROTOCOL_HEADER = 'include/protocol.auto.h'
 
 
+def run_webpack(ctx):
+    # Bundles src/pkjs -> build/pebble-js-app.js and src/plugin -> plugin.js. The SDK checks
+    # that the plugin script exists while configuring, so this has to run before that.
+    root = ctx.path.abspath()
+    webpack = os.path.join(root, 'node_modules', '.bin', 'webpack')
+    if not os.path.exists(webpack):
+        ctx.fatal('webpack is not installed. Run `npm install` first.')
+    if ctx.exec_command([webpack, '--config', os.path.join(root, 'webpack.config.js')], cwd=root) != 0:
+        ctx.fatal('webpack failed')
+
+
 def options(ctx):
     ctx.load('pebble_sdk')
 
 
 def configure(ctx):
+    run_webpack(ctx)
     ctx.load('pebble_sdk')
 
 
@@ -63,6 +75,7 @@ def write_protocol_header(ctx):
 
 
 def build(ctx):
+    run_webpack(ctx)
     ctx.load('pebble_sdk')
     write_protocol_header(ctx)
 
@@ -76,7 +89,7 @@ def build(ctx):
         binaries.append({'platform': platform, 'app_elf': app_elf})
     ctx.env = cached_env
 
+    # enableMultiJS is off, so the SDK packs this as is instead of running its own webpack.
     ctx.set_group('bundle')
     ctx.pbl_bundle(binaries=binaries,
-                   js=ctx.path.ant_glob(['src/pkjs/**/*.js', 'src/common/**/*.json']),
-                   js_entry_file='src/pkjs/index.js')
+                   js=[ctx.path.find_or_declare('pebble-js-app.js')])

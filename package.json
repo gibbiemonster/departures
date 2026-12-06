@@ -6,14 +6,11 @@
     "pebble-app"
   ],
   "private": true,
-  "dependencies": {
-    "bluebird": "^3.7.2"
-  },
   "pebble": {
     "displayName": "Departures",
     "uuid": "00c6f98f-276e-4045-8078-8326f09b982f",
     "sdkVersion": "3",
-    "enableMultiJS": true,
+    "enableMultiJS": false,
     "targetPlatforms": [
       "basalt",
       "chalk",
@@ -28,6 +25,70 @@
       "location",
       "configurable"
     ],
+    "manifestVersion": 2,
+    "usesPermissions": [
+      {
+        "name": "Internet",
+        "parameters": {
+          "domains": [
+            "departures-api-282379823777.us-central1.run.app"
+          ]
+        },
+        "reason": "Fetch live departures and alerts",
+        "required": true
+      },
+      {
+        "name": "Location",
+        "reason": "Find stops near you",
+        "required": true
+      }
+    ],
+    "plugin": {
+      "description": "Live public transit departures: next buses and trains at stops near you, and at your saved favorites.",
+      "script": "plugin.js",
+      "sources": [
+        {
+          "category": "transit",
+          "items": [
+            "nearby_departure",
+            "favorite_departure"
+          ],
+          "properties": {
+            "route": [
+              "shortText"
+            ],
+            "next_minutes": [
+              "numericValue",
+              "shortText"
+            ],
+            "destination": [
+              "shortText",
+              "longText"
+            ],
+            "stop": [
+              "shortText",
+              "longText"
+            ]
+          },
+          "supportsMultiple": true,
+          "suggestedRefreshIntervalSec": 60
+        }
+      ],
+      "actions": [
+        {
+          "name": "refresh",
+          "description": "Refresh nearby and favorite departures now",
+          "parameters": {
+            "type": "object",
+            "properties": {}
+          },
+          "targets": [
+            "transit/nearby_departure",
+            "transit/favorite_departure"
+          ]
+        }
+      ]
+    },
     "messageKeys": [
       "Stop_Name",
       "Stop_Next_Time_Minutes",
@@ -127,5 +188,9 @@
         }
       ]
     }
+  },
+  "devDependencies": {
+    "webpack": "^5.113.0",
+    "webpack-cli": "^7.3.1"
   }
 }
