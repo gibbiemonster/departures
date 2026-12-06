@@ -1,0 +1,73 @@
+# going to be totally honest this entire pipeline was yoloswag vibecoded
+name: Build PBW
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-pbw-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build .pbw
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libsdl2-2.0-0 libglib2.0-0 libpixman-1-0 zlib1g libsndio7.0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install JS dependencies
+        run: npm ci
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Install Pebble CLI
+        run: |
+          uv tool install pebble-tool
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Install Pebble SDK
+        run: pebble sdk install latest
+
+      - name: Build app
+        run: pebble build
+
+      - name: Collect .pbw
+        run: |
+          mkdir -p dist
+          cp build/*.pbw dist/
+          ls -l dist
+
+      - name: Upload .pbw artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pbw
+          path: dist/*.pbw
+          if-no-files-found: error
+          retention-days: 30
