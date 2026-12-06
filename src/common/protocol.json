@@ -1,0 +1,45 @@
+{
+    "MAX_NEARBY_ROWS": 40,
+    "MAX_FAVORITES": 8,
+    "MAX_LEG_ROUTES": 6,
+    "MAX_TRIP_STOPS": 20,
+    "MAX_ALERTS": 12,
+    "CONN_ROW_BADGES": 3,
+
+    "FAVORITE_INDEX_BASE": 64,
+    "CONNECTION_INDEX_BASE": 128,
+
+    "BADGE_LEN": 5,
+    "PLACE_LEN": 19,
+    "NAME_LEN": 27,
+    "ATTRIBUTION_LEN": 120,
+    "ALERT_HEADER_LEN": 70,
+    "ALERT_SCOPE_LEN": 11,
+    "ALERT_BODY_LEN": 380,
+
+    "NO_MINUTES": 255,
+    "DELAY_OFFSET": 128,
+
+    "STOP_INFO": {
+        "LIVE": { "shift": 0, "bits": 1 },
+        "CANCELLED": { "shift": 1, "bits": 1 },
+        "OCCUPANCY": { "shift": 2, "bits": 3 },
+        "DELAY": { "shift": 5, "bits": 8 },
+        "WALK": { "shift": 13, "bits": 8 },
+        "FAVORITE": { "shift": 21, "bits": 1 },
+        "NO_TRIPS": { "shift": 22, "bits": 1 },
+        "CONNECTION": { "shift": 23, "bits": 1 },
+        "SCHEDULED": { "shift": 24, "bits": 1 }
+    },
+
+    "TRIP_STOP": { "MINE": 1, "VEHICLE": 2, "STOPPED": 4 },
+
+    "MODE": ["UNKNOWN", "BUS", "SUBWAY", "TRAM", "RAIL", "FERRY"],
+    "BADGE_SHAPE": ["NONE", "CIRCLE", "ROUNDED_RECT", "DIAMOND", "RECT"],
+    "FAV_RESULT": ["REMOVED", "ADDED", "FULL", "UNKNOWN"],
+    "SETTING": ["RADIUS", "WINDOW", "WALK", "CROWDING", "LOCATION"],
+
+    "CONN_STATUS": ["OK", "NONE", "ERROR", "NOT_FOUND"],
+    "CONN_TIMES": ["STATUS", "LEAVE", "ARRIVE", "WAIT", "CHANGE", "LEG2", "END", "FLAGS", "LEG1_ROUTE"],
+    "CONN_FLAG": { "LEG1_LIVE": 1, "ARRIVE_LIVE": 2, "LEG2_LIVE": 4, "END_LIVE": 8, "LEG1_FAVORITE": 16, "LEG2_FAVORITE": 32 }
+}

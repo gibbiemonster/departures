@@ -1,0 +1,12 @@
+{
+    "configurations": [
+        {
+            "name": "Debug Basalt",
+            "type": "pebble",
+            "request": "launch",
+            "platform": "basalt",
+            "elfPath": "${workspaceRoot}/build/basalt/pebble-app.elf",
+            "workDir": "${workspaceRoot}",
+        }
+    ]
+}

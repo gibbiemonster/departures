@@ -1,0 +1,131 @@
+{
+  "name": "Departures",
+  "author": "gibbiemonster",
+  "version": "1.0.0",
+  "keywords": [
+    "pebble-app"
+  ],
+  "private": true,
+  "dependencies": {
+    "bluebird": "^3.7.2"
+  },
+  "pebble": {
+    "displayName": "Departures",
+    "uuid": "00c6f98f-276e-4045-8078-8326f09b982f",
+    "sdkVersion": "3",
+    "enableMultiJS": true,
+    "targetPlatforms": [
+      "basalt",
+      "chalk",
+      "diorite",
+      "emery",
+      "gabbro"
+    ],
+    "watchapp": {
+      "watchface": false
+    },
+    "capabilities": [
+      "location",
+      "configurable"
+    ],
+    "messageKeys": [
+      "Stop_Name",
+      "Stop_Next_Time_Minutes",
+      "Stop_Destination",
+      "Stop_Color",
+      "Stop_Highlight",
+      "Stop_Mode",
+      "Stop_Badge_Text",
+      "Stop_Badge_Shape",
+      "Stop_Badge_Color",
+      "Stop_Badge_TextColor",
+      "RefreshMenu",
+      "Error",
+      "RequestTrip",
+      "Trip_Stop_Index",
+      "Trip_Stop_Count",
+      "Trip_Stop_Name",
+      "Trip_Stop_Minutes",
+      "Trip_Stop_Flags",
+      "Trip_Vehicle",
+      "Config_Radius",
+      "Config_Window",
+      "Config_Location",
+      "Config_Walk",
+      "Config_Crowding",
+      "ResetStops",
+      "Cycle_Setting",
+      "Do_Refresh",
+      "Alerts_Update",
+      "Alert_Row_Counts",
+      "Alerts_Total",
+      "RequestAlerts",
+      "Alert_Count",
+      "Alert_Index",
+      "Alert_Header",
+      "Alert_Scope",
+      "Alert_Severity",
+      "RequestAlertBody",
+      "Alert_Body",
+      "Alert_Until",
+      "Alert_Dismiss",
+      "Stop_Place",
+      "Stop_Info",
+      "Attribution",
+      "Stop_List",
+      "Stop_Then",
+      "RequestFavorites",
+      "Toggle_Favorite",
+      "Fav_Reset",
+      "Fav_Done",
+      "Fav_Error",
+      "Fav_Count",
+      "Fav_Result",
+      "Fav_Index",
+      "Fav_Flags",
+      "Conn_Badges",
+      "RequestConnection",
+      "Conn_Row",
+      "Conn_Leg1",
+      "Conn_Leg2",
+      "Conn_Times",
+      "Conn_Names",
+      "Conn_Status"
+    ],
+    "resources": {
+      "media": [
+        {
+          "type": "bitmap",
+          "name": "IMAGE_MENU_ICON",
+          "file": "images/departures_menu_icon.png",
+          "menuIcon": true
+        },
+        {
+          "type": "raw",
+          "name": "CLOCK_ALARM",
+          "file": "clock_alarm.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "CLOCK_CONFIRM",
+          "file": "clock_confirm.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "CLOCK_EXPLODE",
+          "file": "clock_explode.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "ADD_FAVORITE",
+          "file": "add_favorite.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "REMOVE_FAVORITE",
+          "file": "remove_favorite.pdc"
+        }
+      ]
+    }
+  }
+}
