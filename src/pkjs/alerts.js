@@ -56,8 +56,20 @@ function dismiss(alert) {
     saveDismissed(map);
 }
 
-function ascii(text) {
+function stripHtml(text) {
     return String(text || "")
+        .replace(/<\s*(br|\/p|\/div|\/li)\s*\/?>/gi, "\n")
+        .replace(/<[^>]*>/g, "")
+        .replace(/&nbsp;/gi, " ")
+        .replace(/&amp;/gi, "&")
+        .replace(/&lt;/gi, "<")
+        .replace(/&gt;/gi, ">")
+        .replace(/&quot;/gi, '"')
+        .replace(/&#0?39;|&apos;/gi, "'");
+}
+
+function ascii(text) {
+    return stripHtml(text)
         .replace(/[‘’‛]/g, "'")
         .replace(/[“”]/g, '"')
         .replace(/[–—]/g, "-")
