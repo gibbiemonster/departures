@@ -112,12 +112,12 @@ function minutesUntil(iso) {
 }
 
 function cleanText(text, max) {
-    return alerts.ascii(String(text || "")).replace(/\|/g, "/").substring(0, max);
+    return alerts.clipBytes(alerts.ascii(String(text || "")).replace(/\|/g, "/"), max);
 }
 
 function placeName(stop) {
     var name = (stop.parentStation && stop.parentStation.name) || stop.name || "";
-    return alerts.ascii(name).substring(0, P.PLACE_LEN);
+    return alerts.clipBytes(alerts.ascii(name), P.PLACE_LEN);
 }
 
 function isBlackAndWhite() {
@@ -183,7 +183,7 @@ function badgeOf(route, fallbackName) {
     var badge = (route && route.badge) || {};
     var fill = colors.toPebbleColor(colors.normalize(badge.color));
     return {
-        text: alerts.ascii(String(badge.text || (route && route.name) || fallbackName || "?")).substring(0, P.BADGE_LEN),
+        text: alerts.clipBytes(alerts.ascii(String(badge.text || (route && route.name) || fallbackName || "?")).substring(0, 5), P.BADGE_LEN),
         shape: P["BADGE_SHAPE_" + badge.shape] || 0,
         color: fill,
         textColor: colors.toPebbleColor(colors.normalize(badge.textColor, "#000000")),
@@ -402,8 +402,9 @@ function legRoutes(solved, legIndex) {
 function packBadge(bytes, badge, extra) {
     bytes.push(badge.shape, colors.toGColor8(badge.color), colors.toGColor8(badge.textColor));
     (extra || []).forEach(function (x) { bytes.push(x); });
-    bytes.push(badge.text.length);
-    for (var i = 0; i < badge.text.length; i++) bytes.push(badge.text.charCodeAt(i) & 0x7F);
+    var text = alerts.toUtf8(badge.text);
+    bytes.push(text.length);
+    text.forEach(function (b) { bytes.push(b); });
 }
 
 function minuteByte(now, t) {

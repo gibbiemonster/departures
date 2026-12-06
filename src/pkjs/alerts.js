@@ -64,17 +64,47 @@ function ascii(text) {
         .replace(/…/g, "...")
         .replace(/[   ]/g, " ")
         .replace(/\r\n?/g, "\n")
-        .replace(/[^\n\x20-\x7EÀ-ÿ]/g, "")
+        .replace(/[^\n\x20-\x7EÀ-ÿЀ-ӿ]/g, "")
         .replace(/[ \t]+\n/g, "\n")
         .replace(/\n{3,}/g, "\n\n")
         .trim();
 }
 
+function utf8Length(code) {
+    return code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
+}
+
+function clipBytes(text, maxBytes) {
+    var bytes = 0;
+    var i = 0;
+    while (i < text.length) {
+        var code = text.codePointAt(i);
+        var size = utf8Length(code);
+        if (bytes + size > maxBytes) break;
+        bytes += size;
+        i += code > 0xFFFF ? 2 : 1;
+    }
+    return text.substring(0, i);
+}
+
+function toUtf8(text) {
+    var out = [];
+    for (var i = 0; i < text.length; i++) {
+        var code = text.codePointAt(i);
+        if (code > 0xFFFF) i++;
+        if (code < 0x80) out.push(code);
+        else if (code < 0x800) out.push(0xC0 | (code >> 6), 0x80 | (code & 63));
+        else if (code < 0x10000) out.push(0xE0 | (code >> 12), 0x80 | ((code >> 6) & 63), 0x80 | (code & 63));
+        else out.push(0xF0 | (code >> 18), 0x80 | ((code >> 12) & 63), 0x80 | ((code >> 6) & 63), 0x80 | (code & 63));
+    }
+    return out;
+}
+
 function clip(text, max) {
-    if (text.length <= max) return text;
-    var cut = text.substring(0, max - 3);
+    if (toUtf8(text).length <= max) return text;
+    var cut = clipBytes(text, max - 3);
     var space = cut.lastIndexOf(" ");
-    if (space > max / 2) cut = cut.substring(0, space);
+    if (space > cut.length / 2) cut = cut.substring(0, space);
     return cut + "...";
 }
 
@@ -101,7 +131,7 @@ function normalize(raw, scope) {
         severity: SEVERITY[raw.severity] || 0,
         untilMs: end,
         until: formatUntil(end),
-        scope: ascii(scope).substring(0, P.ALERT_SCOPE_LEN)
+        scope: clipBytes(ascii(scope), P.ALERT_SCOPE_LEN)
     };
 }
 
@@ -179,6 +209,8 @@ function dismissAt(index) {
 module.exports = {
     ALERT_FIELDS: ALERT_FIELDS,
     ascii: ascii,
+    clipBytes: clipBytes,
+    toUtf8: toUtf8,
     forRow: forRow,
     setRows: setRows,
     summary: summary,

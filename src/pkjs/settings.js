@@ -39,7 +39,8 @@ var LOCATIONS = [
     { name: "Phoenix 1st Ave", lat: 33.4467, lng: -112.0777 },
     { name: "Phoenix Van Buren", lat: 33.4513, lng: -112.0735 },
     { name: "Rochester", lat: 43.1538687, lng: -77.6062194},
-    { name: "Gatineau Costco", lat: 45.4749864, lng: -75.70049594}
+    { name: "Gatineau Costco", lat: 45.4749864, lng: -75.70049594},
+    { name: "Sofia BG", lat: 42.6972122, lng: 23.3211111}
 ];
 
 var DEFAULTS = { radius: 1, window: 1, location: 1, walk: true, crowding: true };
