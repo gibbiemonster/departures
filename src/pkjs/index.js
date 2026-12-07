@@ -167,6 +167,7 @@ function openConfig(token) {
             max: P.MAX_FAVORITES,
             maxLegRoutes: P.MAX_LEG_ROUTES,
             count: saved.length,
+            entries: saved,
             connections: saved.filter(favorites.isConnection),
             stopIds: saved.filter(function (e) { return !favorites.isConnection(e); }).map(function (f) { return f.stopId; })
         }
@@ -184,15 +185,26 @@ function parseResponse(response) {
     }
 }
 
+function listOf(value) {
+    return Array.isArray(value) ? value : [];
+}
+
 function applyPage(answer) {
     var rowsChanged = false;
-    (Array.isArray(answer.remove) ? answer.remove : []).forEach(function (id) {
+    var starsChanged = false;
+    listOf(answer.remove).forEach(function (id) {
         if (favorites.removeConnection(String(id)) === favorites.REMOVED) rowsChanged = true;
+    });
+    listOf(answer.removeFavorites).forEach(function (entity) {
+        if (favorites.removeFavorite(entity) === favorites.REMOVED) starsChanged = true;
+    });
+    listOf(answer.addFavorites).forEach(function (entity) {
+        if (favorites.addFavorite(entity) === favorites.ADDED) starsChanged = true;
     });
     if (answer.add && favorites.addConnection(answer.add).result === favorites.ADDED) {
         rowsChanged = true;
     }
-    return { settings: settings.apply(answer.settings), rows: rowsChanged };
+    return { settings: settings.apply(answer.settings), rows: rowsChanged || starsChanged, stars: starsChanged };
 }
 
 Pebble.addEventListener("webviewclosed", function (e) {
@@ -201,5 +213,5 @@ Pebble.addEventListener("webviewclosed", function (e) {
     var changed = applyPage(answer);
     if (!changed.settings && !changed.rows) return;
     sendConfig();
-    if (changed.settings) sender.sendRefreshRequest();
+    if (changed.settings || changed.stars) sender.sendRefreshRequest();
 });

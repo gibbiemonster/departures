@@ -99,6 +99,15 @@ function toggle(entity) {
     return ADDED;
 }
 
+function addFavorite(entity) {
+    if (!validFavorite(entity)) return UNKNOWN;
+    return has(entity) ? UNKNOWN : toggle(entity);
+}
+
+function removeFavorite(entity) {
+    return validFavorite(entity) && has(entity) ? toggle(entity) : UNKNOWN;
+}
+
 function nextConnectionId() {
     var highest = 0;
     list.forEach(function (e) {
@@ -152,6 +161,8 @@ function count() {
 module.exports = {
     has: has,
     toggle: toggle,
+    addFavorite: addFavorite,
+    removeFavorite: removeFavorite,
     addConnection: addConnection,
     removeConnection: removeConnection,
     isConnection: isConnection,
