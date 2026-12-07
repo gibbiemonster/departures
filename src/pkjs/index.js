@@ -205,6 +205,7 @@ function applyPage(answer) {
             starsChanged = true;
         }
     });
+    if (favorites.reorder(listOf(answer.order))) rowsChanged = true;
     return { settings: settings.apply(answer.settings), rows: rowsChanged || starsChanged, stars: starsChanged };
 }
 

@@ -41,9 +41,13 @@ function validLeg(leg, last) {
         leg.routes.every(function (r) { return !!r && typeof r.routeId === "string" && validDirection(r.direction); });
 }
 
+function validLegs(c) {
+    return !!c && Array.isArray(c.legs) && c.legs.length === LEGS &&
+        c.legs.every(function (leg, i) { return validLeg(leg, i === c.legs.length - 1); });
+}
+
 function validConnection(c) {
-    return !!c && typeof c.id === "string" && Array.isArray(c.legs) && c.legs.length === LEGS &&
-        c.legs.every(function (leg, i) { return validLeg(leg, i === c.legs.length - 1); }) &&
+    return validLegs(c) && typeof c.id === "string" &&
         typeof c.changeMinutes === "number" && c.changeMinutes >= 0 && c.changeMinutes <= MAX_CHANGE_MINUTES;
 }
 
@@ -150,6 +154,35 @@ function removeConnection(id) {
     return UNKNOWN;
 }
 
+// What an entry is, apart from its id, which a new connection doesn't have yet.
+function identity(entry) {
+    if (!isConnection(entry)) return JSON.stringify([entry.stopId, entry.routeId, entry.direction]);
+    return JSON.stringify([entry.legs.map(function (leg) {
+        return [leg.boardStopId, leg.alightStopId, leg.routes.map(function (r) { return [r.routeId, r.direction]; })];
+    }), entry.changeMinutes]);
+}
+
+// Puts the list in the given order. Entries the order doesn't mention stay, after the ones it does.
+function reorder(order) {
+    var rest = list.slice();
+    var next = [];
+    order.filter(function (wanted) { return isConnection(wanted) ? validLegs(wanted) : validFavorite(wanted); })
+        .forEach(function (wanted) {
+            var key = identity(wanted);
+            for (var i = 0; i < rest.length; i++) {
+                if (identity(rest[i]) === key) {
+                    next.push(rest.splice(i, 1)[0]);
+                    return;
+                }
+            }
+        });
+    next = next.concat(rest);
+    if (next.every(function (entry, i) { return entry === list[i]; })) return false;
+    list = next;
+    save();
+    return true;
+}
+
 function all() {
     return list.slice();
 }
@@ -163,6 +196,7 @@ module.exports = {
     toggle: toggle,
     addFavorite: addFavorite,
     removeFavorite: removeFavorite,
+    reorder: reorder,
     addConnection: addConnection,
     removeConnection: removeConnection,
     isConnection: isConnection,
