@@ -16,7 +16,7 @@
 
 var P = require("./protocol");
 
-var DEV_MODE = true; // TODO: you will forget this when you publish
+var DEV_MODE = false; // TODO: you will forget this when you publish
 
 var RADIUS = [
     { meters: 250, label: "250 m" },
