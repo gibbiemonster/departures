@@ -198,12 +198,13 @@ function applyPage(answer) {
     listOf(answer.removeFavorites).forEach(function (entity) {
         if (favorites.removeFavorite(entity) === favorites.REMOVED) starsChanged = true;
     });
-    listOf(answer.addFavorites).forEach(function (entity) {
-        if (favorites.addFavorite(entity) === favorites.ADDED) starsChanged = true;
+    listOf(answer.additions).concat(answer.add || []).forEach(function (entry) {
+        if (favorites.isConnection(entry)) {
+            if (favorites.addConnection(entry).result === favorites.ADDED) rowsChanged = true;
+        } else if (favorites.addFavorite(entry) === favorites.ADDED) {
+            starsChanged = true;
+        }
     });
-    if (answer.add && favorites.addConnection(answer.add).result === favorites.ADDED) {
-        rowsChanged = true;
-    }
     return { settings: settings.apply(answer.settings), rows: rowsChanged || starsChanged, stars: starsChanged };
 }
 
