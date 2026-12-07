@@ -18,7 +18,6 @@ var P = require("./protocol");
 
 var STORAGE_KEY = "favorites";
 var MAX = P.MAX_FAVORITES;
-var LEGS = 2;
 var MAX_CHANGE_MINUTES = 30;
 
 var REMOVED = P.FAV_RESULT_REMOVED;
@@ -42,7 +41,7 @@ function validLeg(leg, last) {
 }
 
 function validLegs(c) {
-    return !!c && Array.isArray(c.legs) && c.legs.length === LEGS &&
+    return !!c && Array.isArray(c.legs) && c.legs.length >= 1 && c.legs.length <= P.MAX_LEGS &&
         c.legs.every(function (leg, i) { return validLeg(leg, i === c.legs.length - 1); });
 }
 

@@ -147,8 +147,8 @@
       "Conn_Badges",
       "RequestConnection",
       "Conn_Row",
-      "Conn_Leg1",
-      "Conn_Leg2",
+      "Conn_Chips",
+      "Conn_Legs",
       "Conn_Times",
       "Conn_Names",
       "Conn_Status"

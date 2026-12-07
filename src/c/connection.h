@@ -26,6 +26,7 @@ typedef struct {
     Badge badges[CONN_ROW_BADGES];
     uint8_t count;
     uint8_t more;
+    uint8_t legs;
     char times[CONN_TIMES_TEXT_LEN];
 } ConnectionBadges;
 

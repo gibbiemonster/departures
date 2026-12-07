@@ -92,16 +92,20 @@ typedef struct {
 } LegRoute;
 
 typedef struct {
+    Badge badge;
+    uint8_t fields[CONN_LEG_COUNT];
+    char headsign[NAME_LEN + 1];
+    char to[NAME_LEN + 1];
+} Leg;
+
+typedef struct {
     bool loaded;
     uint8_t times[CONN_TIMES_COUNT];
-    LegRoute leg1[MAX_LEG_ROUTES];
-    int leg1_count;
-    LegRoute leg2;
+    LegRoute chips[MAX_LEG_ROUTES];
+    int chip_count;
+    Leg legs[MAX_LEGS];
+    int leg_count;
     char board[NAME_LEN + 1];
-    char change[NAME_LEN + 1];
-    char headsign1[NAME_LEN + 1];
-    char headsign2[NAME_LEN + 1];
-    char end[NAME_LEN + 1];
     char status[STATUS_LEN];
 } Detail;
 
@@ -114,11 +118,12 @@ typedef struct {
     uint8_t minutes;
     uint8_t first_chip;
     uint8_t chip_count;
+    uint8_t leg;
     bool bold;
     const char *text;
 } Line;
 
-#define MAX_LINES 12
+#define MAX_LINES (3 + MAX_LEG_ROUTES + 3 * (MAX_LEGS - 1))
 
 static Window *s_window;
 static Layer *s_list;
@@ -135,12 +140,12 @@ static ConnectionBadges s_row_badges;
 static Detail s_detail;
 static Detail s_next;
 static bool s_next_ready;
-static TransitStop s_legs[2];
+static TransitStop s_legs[MAX_LEGS];
 static Line s_lines[MAX_LINES];
 static int s_line_count;
 static int s_offset;
-static char s_note[40];
-static char s_to[NAME_LEN + 4];
+static char s_notes[MAX_LEGS][40];
+static char s_to[MAX_LEGS][NAME_LEN + BADGE_LEN + 5];
 
 static bool on_top(void) {
     return s_window && window_stack_get_top_window() == s_window;
@@ -175,8 +180,12 @@ void connection_read_badges(ConnectionBadges *out, const uint8_t *data, int len,
     if (!data || len < 1) {
         return;
     }
-    out->more = data[0];
-    int at = 1;
+    if (len < 2) {
+        return;
+    }
+    out->legs = data[0];
+    out->more = data[1];
+    int at = 2;
     while (out->count < CONN_ROW_BADGES && at < len) {
         int used = read_badge(data + at, len - at, &out->badges[out->count], NULL, 0);
         if (!used) {
@@ -193,14 +202,18 @@ static void copy_text(char *into, size_t size, const char *from, size_t from_len
     into[n] = '\0';
 }
 
+static const char *read_name(char *into, const char *p) {
+    const char *bar = strchr(p, '|');
+    size_t n = bar ? (size_t)(bar - p) : strlen(p);
+    copy_text(into, NAME_LEN + 1, p, n);
+    return bar ? bar + 1 : p + n;
+}
+
 static void read_names(Detail *d, const char *names) {
-    char *fields[] = { d->board, d->change, d->headsign1, d->headsign2, d->end };
-    const char *p = names;
-    for (int i = 0; i < 5; i++) {
-        const char *bar = strchr(p, '|');
-        size_t n = bar ? (size_t)(bar - p) : strlen(p);
-        copy_text(fields[i], NAME_LEN + 1, p, n);
-        p = bar ? bar + 1 : p + n;
+    const char *p = read_name(d->board, names);
+    for (int i = 0; i < d->leg_count; i++) {
+        p = read_name(d->legs[i].headsign, p);
+        p = read_name(d->legs[i].to, p);
     }
 }
 
@@ -211,32 +224,37 @@ static void read_string(DictionaryIterator *iter, uint32_t key, char *into, size
 
 
 static bool detail_ok(void) {
-    return s_detail.loaded && s_detail.times[CONN_TIMES_STATUS] == CONN_STATUS_OK;
+    return s_detail.loaded && s_detail.leg_count > 0 && s_detail.times[CONN_TIMES_STATUS] == CONN_STATUS_OK;
+}
+
+static GColor leg_background(int i) {
+    return (GColor){ .argb = s_detail.legs[i].fields[CONN_LEG_BACKGROUND] };
 }
 
 static GColor header_color(void) {
 #ifdef PBL_BW
     return GColorBlack;
 #else
-    return s_detail.loaded ? s_detail.leg2.background : s_row_stop.badge.color;
+    return s_detail.loaded && s_detail.leg_count > 0 ? leg_background(s_detail.leg_count - 1) : s_row_stop.badge.color;
 #endif
 }
 
-static void group_badges(ConnectionBadges *group, Badge *leg2) {
-    if (!s_detail.loaded) {
+static void group_badges(ConnectionBadges *group, Badge *last) {
+    if (!s_detail.loaded || s_detail.leg_count == 0) {
         *group = s_row_badges;
-        *leg2 = s_row_stop.badge;
+        *last = s_row_stop.badge;
         return;
     }
     memset(group, 0, sizeof(*group));
-    for (int i = 0; i < s_detail.leg1_count; i++) {
+    group->legs = s_detail.leg_count;
+    for (int i = 0; i < s_detail.chip_count; i++) {
         if (i < CONN_ROW_BADGES) {
-            group->badges[group->count++] = s_detail.leg1[i].badge;
+            group->badges[group->count++] = s_detail.chips[i].badge;
         } else {
             group->more++;
         }
     }
-    *leg2 = s_detail.leg2.badge;
+    *last = s_detail.legs[s_detail.leg_count - 1].badge;
 }
 
 static int key_width(const char *text, const char *font_key) {
@@ -257,7 +275,7 @@ static int key_height(const char *font_key) {
 
 static int chip_width(int i) {
     char time[6];
-    const LegRoute *r = &s_detail.leg1[i];
+    const LegRoute *r = &s_detail.chips[i];
     snprintf(time, sizeof(time), r->minutes == NO_MINUTES ? "--" : "%d", r->minutes);
     int chosen = detail_ok() ? s_detail.times[CONN_TIMES_LEG1_ROUTE] : -1;
     return badge_width(&r->badge, CHIP_H, true) + 3 + key_width(time, i == chosen ? LIST_BOLD : LIST_FONT);
@@ -267,10 +285,10 @@ static int chip_width(int i) {
 
 static void add_chip_lines(int width, Rail rail) {
     int first = 0;
-    while (first < s_detail.leg1_count && s_line_count < MAX_LINES) {
+    while (first < s_detail.chip_count && s_line_count < MAX_LINES) {
         int count = 0;
         int used = 0;
-        while (first + count < s_detail.leg1_count) {
+        while (first + count < s_detail.chip_count) {
             int w = chip_width(first + count) + (count ? CHIP_GAP : 0);
             if (count && used + w > width) {
                 break;
@@ -300,7 +318,6 @@ static void build_lines(void) {
         add_line((Line) { .kind = LINE_MESSAGE, .text = s_detail.status[0] ? s_detail.status : "Loading...", .bold = true });
         return;
     }
-    const uint8_t *t = s_detail.times;
     if (!detail_ok()) {
         add_line((Line) { .kind = LINE_MESSAGE, .text = s_detail.status[0] ? s_detail.status : "No connection soon", .bold = true });
         if (s_detail.board[0]) {
@@ -309,16 +326,28 @@ static void build_lines(void) {
         }
         return;
     }
-    add_line((Line) { .kind = LINE_STOP, .text = s_detail.board, .minutes = t[CONN_TIMES_LEAVE], .bold = true, .rail_after = RAIL_SOLID });
-    add_chip_lines(chips_width, RAIL_SOLID);
-    add_line((Line) { .kind = LINE_STOP, .text = s_detail.change, .minutes = t[CONN_TIMES_ARRIVE], .rail_after = RAIL_DOTTED });
-    snprintf(s_note, sizeof(s_note), "wait %d (%d min to change)", t[CONN_TIMES_WAIT], t[CONN_TIMES_CHANGE]);
-    add_line((Line) { .kind = LINE_NOTE, .text = s_note, .rail_after = RAIL_DOTTED });
-    snprintf(s_to, sizeof(s_to), "to %s", s_detail.headsign2);
-    bool end = s_detail.end[0] && t[CONN_TIMES_END] != NO_MINUTES;
-    add_line((Line) { .kind = LINE_LEG2, .text = s_to, .minutes = t[CONN_TIMES_LEG2], .bold = true, .rail_after = end ? RAIL_SOLID : RAIL_NONE });
+    int count = s_detail.leg_count;
+    const Leg *last = &s_detail.legs[count - 1];
+    bool end = last->to[0] && last->fields[CONN_LEG_ARRIVE] != NO_MINUTES;
+    add_line((Line) { .kind = LINE_STOP, .text = s_detail.board, .minutes = s_detail.legs[0].fields[CONN_LEG_DEPART], .bold = true,
+                      .rail_after = RAIL_SOLID });
+    add_chip_lines(chips_width, count > 1 || end ? RAIL_SOLID : RAIL_NONE);
+    if (count == 1) {
+        snprintf(s_to[0], sizeof(s_to[0]), "%s to %s", s_detail.legs[0].badge.text, s_detail.legs[0].headsign);
+        add_line((Line) { .kind = LINE_NOTE, .text = s_to[0], .rail_after = end ? RAIL_SOLID : RAIL_NONE });
+    }
+    for (int i = 1; i < count; i++) {
+        const Leg *before = &s_detail.legs[i - 1];
+        const Leg *leg = &s_detail.legs[i];
+        add_line((Line) { .kind = LINE_STOP, .text = before->to, .minutes = before->fields[CONN_LEG_ARRIVE], .rail_after = RAIL_DOTTED });
+        snprintf(s_notes[i], sizeof(s_notes[i]), "wait %d (%d min to change)", leg->fields[CONN_LEG_WAIT], leg->fields[CONN_LEG_CHANGE]);
+        add_line((Line) { .kind = LINE_NOTE, .text = s_notes[i], .rail_after = RAIL_DOTTED });
+        snprintf(s_to[i], sizeof(s_to[i]), "to %s", leg->headsign);
+        add_line((Line) { .kind = LINE_LEG2, .leg = i, .text = s_to[i], .minutes = leg->fields[CONN_LEG_DEPART], .bold = true,
+                          .rail_after = i < count - 1 || end ? RAIL_SOLID : RAIL_NONE });
+    }
     if (end) {
-        add_line((Line) { .kind = LINE_STOP, .text = s_detail.end, .minutes = t[CONN_TIMES_END] });
+        add_line((Line) { .kind = LINE_STOP, .text = last->to, .minutes = last->fields[CONN_LEG_ARRIVE] });
     }
 }
 
@@ -384,7 +413,7 @@ static void draw_chips(GContext *ctx, const Line *line, LinePlace p) {
     int x = p.text_x;
     int chosen = detail_ok() ? s_detail.times[CONN_TIMES_LEG1_ROUTE] : -1;
     for (int i = line->first_chip; i < line->first_chip + line->chip_count; i++) {
-        const LegRoute *r = &s_detail.leg1[i];
+        const LegRoute *r = &s_detail.chips[i];
         char time[6];
         snprintf(time, sizeof(time), r->minutes == NO_MINUTES ? "--" : "%d", r->minutes);
         const char *font_key = i == chosen ? LIST_BOLD : LIST_FONT;
@@ -423,7 +452,7 @@ static void draw_line_at(GContext *ctx, const Line *line, LinePlace p) {
             break;
     }
     if (line->kind == LINE_LEG2) {
-        Badge badge = badge_on(&s_detail.leg2.badge, GColorWhite);
+        Badge badge = badge_on(&s_detail.legs[line->leg].badge, GColorWhite);
         int bw = badge_width(&badge, CHIP_H, true);
         badge_draw(ctx, &badge, p.dot.x - bw / 2, p.dot.y - CHIP_H / 2, CHIP_H, true);
         int clear = p.dot.x + (bw + 1) / 2 + 4;
@@ -480,10 +509,14 @@ static void draw_timeline(GContext *ctx, GRect bounds) {
 #define NAMES_GAP_CHARS 3
 
 static int names_list(const char **names) {
-    names[0] = s_detail.board;
-    names[1] = s_detail.change;
-    names[2] = s_detail.end;
-    return s_detail.end[0] ? 3 : 2;
+    int count = 0;
+    names[count++] = s_detail.board;
+    for (int i = 0; i < s_detail.leg_count; i++) {
+        if (s_detail.legs[i].to[0]) {
+            names[count++] = s_detail.legs[i].to;
+        }
+    }
+    return count;
 }
 
 static void names_update(Layer *layer, GContext *ctx) {
@@ -493,12 +526,15 @@ static void names_update(Layer *layer, GContext *ctx) {
     GRect bounds = layer_get_bounds(layer);
     GFont font = fonts_get_system_font(HEAD_FONT);
     GColor ink = badge_readable_text(header_color());
-    const char *names[3];
+    const char *names[MAX_LEGS + 1];
     int count = names_list(names);
-    char plain[3 * NAME_LEN + 8];
-    snprintf(plain, sizeof(plain), count == 3 ? "%s > %s > %s" : "%s > %s", names[0], names[1], names[2]);
+    static char plain[(MAX_LEGS + 1) * (NAME_LEN + NAMES_GAP_CHARS)];
+    int length = 0;
+    for (int i = 0; i < count; i++) {
+        length += snprintf(plain + length, sizeof(plain) - length, "%s%s", i ? " > " : "", names[i]);
+    }
     int gap = 4 + ROWS_ARROW_WIDTH(NAMES_ARROW) + 4;
-    int widths[3];
+    int widths[MAX_LEGS + 1];
     int total = 0;
     for (int i = 0; i < count; i++) {
         widths[i] = key_width(names[i], HEAD_FONT);
@@ -544,9 +580,14 @@ static void names_update(Layer *layer, GContext *ctx) {
 
 static void wait_text(char *buffer, size_t size) {
     buffer[0] = '\0';
-    if (detail_ok()) {
-        snprintf(buffer, size, "wait %d", s_detail.times[CONN_TIMES_WAIT]);
+    if (!detail_ok() || s_detail.leg_count < 2) {
+        return;
     }
+    int wait = 0;
+    for (int i = 1; i < s_detail.leg_count; i++) {
+        wait += s_detail.legs[i].fields[CONN_LEG_WAIT];
+    }
+    snprintf(buffer, size, "wait %d", wait);
 }
 
 #ifndef PBL_ROUND
@@ -677,27 +718,34 @@ void connection_received(DictionaryIterator *iter) {
     for (int i = 0; i < CONN_TIMES_COUNT && i < times->length; i++) {
         d->times[i] = bytes[i];
     }
-    Tuple *leg1 = dict_find(iter, MESSAGE_KEY_Conn_Leg1);
-    if (leg1 && leg1->length > 0) {
-        const uint8_t *data = leg1->value->data;
+    Tuple *chips = dict_find(iter, MESSAGE_KEY_Conn_Chips);
+    if (chips && chips->length > 0) {
+        const uint8_t *data = chips->value->data;
         int at = 1;
         for (int i = 0; i < data[0] && i < MAX_LEG_ROUTES; i++) {
             uint8_t extra[2];
-            int used = read_badge(data + at, leg1->length - at, &d->leg1[i].badge, extra, 2);
+            int used = read_badge(data + at, chips->length - at, &d->chips[i].badge, extra, 2);
             if (!used) {
                 break;
             }
-            d->leg1[i].background = (GColor){ .argb = extra[0] };
-            d->leg1[i].minutes = extra[1];
-            d->leg1_count++;
+            d->chips[i].background = (GColor){ .argb = extra[0] };
+            d->chips[i].minutes = extra[1];
+            d->chip_count++;
             at += used;
         }
     }
-    Tuple *leg2 = dict_find(iter, MESSAGE_KEY_Conn_Leg2);
-    if (leg2) {
-        uint8_t extra[1] = { GColorBlackARGB8 };
-        read_badge(leg2->value->data, leg2->length, &d->leg2.badge, extra, 1);
-        d->leg2.background = (GColor){ .argb = extra[0] };
+    Tuple *legs = dict_find(iter, MESSAGE_KEY_Conn_Legs);
+    if (legs) {
+        int at = 0;
+        while (d->leg_count < MAX_LEGS && at < legs->length) {
+            Leg *leg = &d->legs[d->leg_count];
+            int used = read_badge(legs->value->data + at, legs->length - at, &leg->badge, leg->fields, CONN_LEG_COUNT);
+            if (!used) {
+                break;
+            }
+            at += used;
+            d->leg_count++;
+        }
     }
     Tuple *names = dict_find(iter, MESSAGE_KEY_Conn_Names);
     read_names(d, names ? names->value->cstring : "");
@@ -710,65 +758,59 @@ void connection_received(DictionaryIterator *iter) {
 }
 
 
-static void build_leg(int leg) {
-    TransitStop *t = &s_legs[leg];
-    const LegRoute *route = leg == 0 ? &s_detail.leg1[s_detail.times[CONN_TIMES_LEG1_ROUTE] % MAX_LEG_ROUTES] : &s_detail.leg2;
+static void build_leg(int i) {
+    TransitStop *t = &s_legs[i];
+    const Leg *leg = &s_detail.legs[i];
     memset(t, 0, sizeof(*t));
-    copy_string(t->name, sizeof(t->name), route->badge.text);
-    copy_string(t->destination, sizeof(t->destination), leg == 0 ? s_detail.headsign1 : s_detail.headsign2);
-    t->badge = route->badge;
-    t->color = route->background;
-    t->highlight_color = route->background;
-    t->next_time_minutes = s_detail.times[leg == 0 ? CONN_TIMES_LEAVE : CONN_TIMES_LEG2];
-    uint8_t flags = s_detail.times[CONN_TIMES_FLAGS];
-    t->flags = ((flags & (leg == 0 ? CONN_FLAG_LEG1_LIVE : CONN_FLAG_LEG2_LIVE)) ? STOP_LIVE : 0) |
-               ((flags & (leg == 0 ? CONN_FLAG_LEG1_FAVORITE : CONN_FLAG_LEG2_FAVORITE)) ? STOP_FAVORITE : 0);
+    copy_string(t->name, sizeof(t->name), leg->badge.text);
+    copy_string(t->destination, sizeof(t->destination), leg->headsign);
+    t->badge = leg->badge;
+    t->color = leg_background(i);
+    t->highlight_color = leg_background(i);
+    t->next_time_minutes = leg->fields[CONN_LEG_DEPART];
+    uint8_t flags = leg->fields[CONN_LEG_FLAGS];
+    t->flags = ((flags & CONN_FLAG_LIVE) ? STOP_LIVE : 0) | ((flags & CONN_FLAG_FAVORITE) ? STOP_FAVORITE : 0);
     t->then_minutes = NO_MINUTES;
 }
 
 static void open_leg(int leg) {
-    if (!detail_ok()) {
+    if (!detail_ok() || leg >= s_detail.leg_count) {
         return;
     }
     build_leg(leg);
-    detail_show(&s_legs[leg], CONNECTION_INDEX_BASE + s_row * 2 + leg);
+    detail_show(&s_legs[leg], CONNECTION_INDEX_BASE + s_row * MAX_LEGS + leg);
 }
 
 TransitStop *connection_leg_stop(int index) {
     int k = index - CONNECTION_INDEX_BASE;
-    if (k < 0 || (k >> 1) != s_row) {
+    if (k < 0 || k / MAX_LEGS != s_row) {
         return NULL;
     }
-    return &s_legs[k & 1];
+    return &s_legs[k % MAX_LEGS];
 }
 
 
-#define ACTION_LEG1 1
-#define ACTION_LEG2 2
-#define ACTION_REFRESH 3
+#define ACTION_REFRESH (MAX_LEGS + 1)
 
 static void action_done(int action) {
-    if (action == ACTION_LEG1) {
-        open_leg(0);
-    } else if (action == ACTION_LEG2) {
-        open_leg(1);
-    } else if (action == ACTION_REFRESH) {
+    if (action == ACTION_REFRESH) {
         phone_poll_start(&s_poll);
+    } else if (action > 0) {
+        open_leg(action - 1);
     }
 }
 
 static void select_click(ClickRecognizerRef recognizer, void *context) {
-    static char s_leg_labels[2][NAME_LEN + 12];
-    ActionMenuLevel *root = action_menu_level_create(3);
+    static char s_leg_labels[MAX_LEGS][NAME_LEN + BADGE_LEN + 5];
+    ActionMenuLevel *root = action_menu_level_create(MAX_LEGS + 1);
     if (detail_ok()) {
-        const LegRoute *first = &s_detail.leg1[s_detail.times[CONN_TIMES_LEG1_ROUTE] % MAX_LEG_ROUTES];
-        snprintf(s_leg_labels[0], sizeof(s_leg_labels[0]), "%s to %s", first->badge.text, s_detail.headsign1);
-        snprintf(s_leg_labels[1], sizeof(s_leg_labels[1]), "%s to %s", s_detail.leg2.badge.text, s_detail.headsign2);
-        actions_add(root, s_leg_labels[0], ACTION_LEG1);
-        actions_add(root, s_leg_labels[1], ACTION_LEG2);
+        for (int i = 0; i < s_detail.leg_count; i++) {
+            snprintf(s_leg_labels[i], sizeof(s_leg_labels[i]), "%s to %s", s_detail.legs[i].badge.text, s_detail.legs[i].headsign);
+            actions_add(root, s_leg_labels[i], i + 1);
+        }
     }
     actions_add(root, "Refresh now", ACTION_REFRESH);
-    actions_open(root, PBL_IF_COLOR_ELSE(detail_ok() ? s_detail.leg2.background : GColorDarkGray, GColorBlack), action_done);
+    actions_open(root, PBL_IF_COLOR_ELSE(detail_ok() ? header_color() : GColorDarkGray, GColorBlack), action_done);
 }
 
 static void click_config(void *context) {

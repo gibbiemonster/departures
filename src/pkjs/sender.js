@@ -134,7 +134,7 @@ function sendFavoriteResult(index, toggled) {
 
 function sendConnectionDetail(row, detail) {
     enqueue({
-        "Conn_Row": row, "Conn_Leg1": detail.leg1, "Conn_Leg2": detail.leg2, "Conn_Times": detail.times,
+        "Conn_Row": row, "Conn_Chips": detail.chips, "Conn_Legs": detail.legs, "Conn_Times": detail.times,
         "Conn_Names": detail.names, "Conn_Status": detail.status
     }, "connections");
 }

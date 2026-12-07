@@ -82,70 +82,78 @@ function findArrival(arrivals, tripId, after) {
     return best;
 }
 
-function arrivalAtChange(run, data) {
+function arrivalAtChange(run, data, i) {
     var tripId = run.visit.trip && run.visit.trip.id;
     if (!tripId) return "never";
-    var found = findArrival(data.arr1, tripId, run.time);
+    var arrivals = data.arr[i];
+    var found = findArrival(arrivals, tripId, run.time);
     if (found) return found;
-    if (data.arr1 && !data.arr1.full) return "never";
-    var checked = data.trips && data.trips[tripId];
+    if (arrivals && !arrivals.full) return "never";
+    var checked = data.trips && data.trips[i] && data.trips[i][tripId];
     if (checked === undefined) return "unknown";
     if (checked === "never" || checked === "error") return checked;
     return checked.time > run.time ? checked : "never";
 }
 
+function follow(first, runs, data, changeMs) {
+    var trip = { runs: [first], arrivals: [], waits: [], end: null };
+    var run = first;
+    for (var i = 0; i + 1 < runs.length; i++) {
+        var arrival = arrivalAtChange(run, data, i);
+        if (arrival === "unknown") return { need: { leg: i, tripId: run.visit.trip.id } };
+        if (arrival === "never" || arrival === "error") return arrival;
+        var next = null;
+        for (var k = 0; k < runs[i + 1].length; k++) {
+            if (runs[i + 1][k].time >= arrival.time + changeMs) {
+                next = runs[i + 1][k];
+                break;
+            }
+        }
+        if (!next) return "never";
+        trip.arrivals.push(arrival);
+        trip.waits.push(next.time - arrival.time);
+        trip.runs.push(next);
+        run = next;
+    }
+    var endTrip = run.visit.trip && run.visit.trip.id;
+    var ends = data.arr[runs.length - 1];
+    if (ends && endTrip) trip.end = findArrival(ends, endTrip, run.time);
+    return trip;
+}
+
 function solve(connection, data, now) {
-    var leg1 = connection.legs[0];
-    var leg2 = connection.legs[1];
     var changeMs = (connection.changeMinutes || 0) * 60000;
     var result = { status: OK, pairs: [], needs: [], leg1Next: [] };
 
-    if (!data.dep1 || !data.dep2) {
+    if (connection.legs.some(function (leg, i) { return !data.dep[i]; })) {
         result.status = NOT_FOUND;
         return result;
     }
 
-    var runs1 = legRuns(leg1, data.dep1, now);
-    var runs2 = legRuns(leg2, data.dep2, now);
+    var runs = connection.legs.map(function (leg, i) { return legRuns(leg, data.dep[i], now); });
 
-    result.leg1Next = leg1.routes.map(function (route, i) {
-        for (var k = 0; k < runs1.length; k++) {
-            if (runs1[k].routeIndex === i) return runs1[k];
+    result.leg1Next = connection.legs[0].routes.map(function (route, i) {
+        for (var k = 0; k < runs[0].length; k++) {
+            if (runs[0][k].routeIndex === i) return runs[0][k];
         }
         return null;
     });
 
     var unsure = false;
-    var candidates = runs1.slice(0, MAX_CANDIDATES);
+    var asked = {};
+    var candidates = runs[0].slice(0, MAX_CANDIDATES);
     for (var c = 0; c < candidates.length && result.pairs.length < MAX_PAIRS; c++) {
-        var run = candidates[c];
-        var arrival = arrivalAtChange(run, data);
-        if (arrival === "unknown") {
-            result.needs.push(run.visit.trip.id);
-            if (result.pairs.length === 0) unsure = true;
-            continue;
-        }
-        if (arrival === "error") {
-            if (result.pairs.length === 0) unsure = true;
-            continue;
-        }
-        if (arrival === "never") continue;
-        var catchable = null;
-        for (var k = 0; k < runs2.length; k++) {
-            if (runs2[k].time >= arrival.time + changeMs) {
-                catchable = runs2[k];
-                break;
+        var trip = follow(candidates[c], runs, data, changeMs);
+        if (trip === "never") continue;
+        if (trip === "error" || trip.need) {
+            if (trip.need && !asked[trip.need.leg + " " + trip.need.tripId]) {
+                asked[trip.need.leg + " " + trip.need.tripId] = true;
+                result.needs.push(trip.need);
             }
+            if (result.pairs.length === 0) unsure = true;
+            continue;
         }
-        if (!catchable) continue;
-        var tripId2 = catchable.visit.trip && catchable.visit.trip.id;
-        result.pairs.push({
-            leg1: run,
-            arrive: arrival,
-            leg2: catchable,
-            waitMs: catchable.time - arrival.time,
-            end: data.arr2 && tripId2 ? findArrival(data.arr2, tripId2, catchable.time) : null
-        });
+        result.pairs.push(trip);
     }
 
     if (result.needs.length > 0) {
@@ -192,8 +200,10 @@ function timesLine(result, badgeText, now, max) {
     return parts.join(SEP);
 }
 
-function leg2Line(pair, badgeText, now) {
-    return badgeText + " " + minutesFrom(now, pair.leg2.time) + "m" + SEP + "wait " + waitMinutes(pair.waitMs);
+function pairLine(pair, badgeText, now) {
+    var last = pair.runs.length - 1;
+    if (last === 0) return badgeText + " to " + headsignOf(pair.runs[0].visit);
+    return badgeText + " " + minutesFrom(now, pair.runs[last].time) + "m" + SEP + "wait " + waitMinutes(pair.waits[last - 1]);
 }
 
 module.exports = {
@@ -206,7 +216,7 @@ module.exports = {
     minutesFrom: minutesFrom,
     waitMinutes: waitMinutes,
     timesLine: timesLine,
-    leg2Line: leg2Line,
+    pairLine: pairLine,
     MAX_CANDIDATES: MAX_CANDIDATES,
     OK: OK,
     NONE: NONE,

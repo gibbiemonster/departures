@@ -67,48 +67,58 @@ static void plus_text(char *buffer, size_t size, int more) {
     snprintf(buffer, size, "+%d", more);
 }
 
-int rows_badge_group(GContext *ctx, int x, int y, int h1, int h2, const ConnectionBadges *conn, const Badge *leg2,
-                     int max_leg1, int max_w, GColor ink, GColor background) {
-    GFont plus_font = fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD);
-    int leg2_w = badge_width(leg2, h2, false);
-    int shown = conn->count < max_leg1 ? conn->count : max_leg1;
-    int width;
-    char plus[12];
+static __attribute__((noinline)) int group_width(const ConnectionBadges *conn, const Badge *leg2, int h1, int h2,
+                                                 int max_leg1, int max_w, int *shown) {
+    int tail_w = conn->legs < 2 ? 0 : ARROW_SPACE + badge_width(leg2, h2, false);
+    *shown = conn->count < max_leg1 ? conn->count : max_leg1;
     while (true) {
-        width = ARROW_SPACE + leg2_w;
-        for (int i = 0; i < shown; i++) {
+        int width = tail_w;
+        for (int i = 0; i < *shown; i++) {
             width += badge_width(&conn->badges[i], h1, true) + (i ? GROUP_GAP : 0);
         }
-        int more = conn->more + conn->count - shown;
+        int more = conn->more + conn->count - *shown;
         if (more > 0) {
+            char plus[12];
             plus_text(plus, sizeof(plus), more);
-            width += 3 + text_width(plus, plus_font);
+            width += 3 + text_width(plus, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD));
         }
-        if (width <= max_w || shown <= 1) {
-            break;
+        if (width <= max_w || *shown <= 1) {
+            return width;
         }
-        shown--;
+        (*shown)--;
     }
+}
+
+int rows_badge_group(GContext *ctx, int x, int y, int h1, int h2, const ConnectionBadges *conn, const Badge *leg2,
+                     int max_leg1, int max_w, GColor ink, GColor background) {
+    int shown;
+    int width = group_width(conn, leg2, h1, h2, max_leg1, max_w, &shown);
     if (!ctx) {
         return width;
     }
+    static Badge badge;
     int cy = y + h2 / 2;
     for (int i = 0; i < shown; i++) {
-        Badge badge = badge_on(&conn->badges[i], background);
+        badge = badge_on(&conn->badges[i], background);
         x += badge_draw(ctx, &badge, x, cy - h1 / 2, h1, true) + GROUP_GAP;
     }
     x -= shown ? GROUP_GAP : 0;
     int more = conn->more + conn->count - shown;
     if (more > 0) {
+        static char plus[12];
+        GFont plus_font = fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD);
         plus_text(plus, sizeof(plus), more);
         int pw = text_width(plus, plus_font);
         graphics_context_set_text_color(ctx, ink);
         graphics_draw_text(ctx, plus, plus_font, GRect(x + 3, cy - 10, pw + 2, 18), GTextOverflowModeFill, GTextAlignmentLeft, NULL);
         x += 3 + pw;
     }
+    if (conn->legs < 2) {
+        return width;
+    }
     rows_draw_arrow(ctx, x + 4, cy, ARROW_SIZE, rows_quiet_ink(ink));
     x += ARROW_SPACE;
-    Badge badge = badge_on(leg2, background);
+    badge = badge_on(leg2, background);
     badge_draw(ctx, &badge, x, y, h2, false);
     return width;
 }
@@ -312,7 +322,7 @@ static void draw_focused_extras(GContext *ctx, GRect bounds, const TransitStop *
     if (left_x1 - left_x0 >= 24) {
         int cx = (left_x0 + left_x1) / 2;
         graphics_context_set_text_color(ctx, text_color);
-        char delay[6];
+        static char delay[6];
         glyph_delay_text(delay, sizeof(delay), live ? stop->delay : 0);
         if (delay[0]) {
             glyph_delay_badge(ctx, cx - glyph_delay_badge_width(delay) / 2, 52, delay);
@@ -321,7 +331,7 @@ static void draw_focused_extras(GContext *ctx, GRect bounds, const TransitStop *
         }
         GFont font = fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD);
         if (stop->walk > 0) {
-            char walk[8];
+            static char walk[8];
             snprintf(walk, sizeof(walk), "%dm", stop->walk);
             int tw = text_width(walk, font);
             int x = cx - (WALK_W + 3 + tw) / 2;
@@ -329,7 +339,7 @@ static void draw_focused_extras(GContext *ctx, GRect bounds, const TransitStop *
             graphics_draw_text(ctx, walk, font, GRect(x + WALK_W + 3, 70 - 9, tw + 4, 18),
                                GTextOverflowModeFill, GTextAlignmentLeft, NULL);
         } else if (stop->then_minutes != NO_MINUTES) {
-            char then[16];
+            static char then[16];
             snprintf(then, sizeof(then), "then %d", stop->then_minutes);
             GFont quiet = fonts_get_system_font(FONT_KEY_GOTHIC_14);
             int tw = text_width(then, quiet);
@@ -396,7 +406,7 @@ static void draw_focused_cell(GContext *ctx, GRect bounds, const TransitStop *st
         graphics_draw_text(ctx, word, now_font, GRect(0, 44, bounds.size.w, 34),
                            GTextOverflowModeFill, GTextAlignmentCenter, NULL);
     } else {
-        char number[12];
+        static char number[12];
         snprintf(number, sizeof(number), "%d", minutes < 0 ? 0 : minutes);
         int number_w = text_width(number, s_leco_font);
         GFont label_font = fonts_get_system_font(cancelled ? FONT_KEY_GOTHIC_18_BOLD : FONT_KEY_GOTHIC_18);
@@ -443,7 +453,7 @@ static void draw_preview_cell(GContext *ctx, GRect bounds, const TransitStop *st
     GFont font = fonts_get_system_font(FONT_KEY_GOTHIC_18);
     GFont bold = fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
     bool cancelled = (stop->flags & STOP_CANCELLED) != 0;
-    char minutes[12];
+    static char minutes[12];
     if (stop->flags & STOP_NO_TRIPS) {
         snprintf(minutes, sizeof(minutes), "--");
     } else if (cancelled) {
@@ -453,8 +463,10 @@ static void draw_preview_cell(GContext *ctx, GRect bounds, const TransitStop *st
     } else {
         snprintf(minutes, sizeof(minutes), "%dm", stop->next_time_minutes);
     }
-    int badge_w = conn ? rows_badge_group(NULL, 0, 0, PREVIEW_BADGE_HEIGHT - 4, PREVIEW_BADGE_HEIGHT, conn, &stop->badge, 1,
-                                          0, text_color, stop->color)
+    int conn_max = conn && conn->legs < 2 ? CONN_ROW_BADGES : 1;
+    int conn_max_w = conn && conn->legs < 2 ? bounds.size.w / 2 : 0;
+    int badge_w = conn ? rows_badge_group(NULL, 0, 0, PREVIEW_BADGE_HEIGHT - 4, PREVIEW_BADGE_HEIGHT, conn, &stop->badge, conn_max,
+                                          conn_max_w, text_color, stop->color)
                        : badge_width(&stop->badge, PREVIEW_BADGE_HEIGHT, false);
     int minutes_w = text_width(minutes, bold);
     int destination_w = conn ? 0 : text_width(stop->destination, font);
@@ -474,8 +486,8 @@ static void draw_preview_cell(GContext *ctx, GRect bounds, const TransitStop *st
     int minutes_x = x + badge_w + 6 + destination_w + gap + live_w;
 
     if (conn) {
-        rows_badge_group(ctx, x, badge_y, PREVIEW_BADGE_HEIGHT - 4, PREVIEW_BADGE_HEIGHT, conn, &stop->badge, 1, 0,
-                         text_color, stop->color);
+        rows_badge_group(ctx, x, badge_y, PREVIEW_BADGE_HEIGHT - 4, PREVIEW_BADGE_HEIGHT, conn, &stop->badge, conn_max,
+                         conn_max_w, text_color, stop->color);
     } else {
         badge_draw(ctx, &stop->badge, x, badge_y, PREVIEW_BADGE_HEIGHT, false);
     }

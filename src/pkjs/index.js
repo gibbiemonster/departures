@@ -166,6 +166,7 @@ function openConfig(token) {
         favorites: {
             max: P.MAX_FAVORITES,
             maxLegRoutes: P.MAX_LEG_ROUTES,
+            maxLegs: P.MAX_LEGS,
             count: saved.length,
             entries: saved,
             connections: saved.filter(favorites.isConnection),

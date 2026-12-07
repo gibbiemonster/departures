@@ -34,8 +34,8 @@ var NEARBY_STOPS = 10;
 var NEARBY_DEPARTURES = 10;
 var FAVORITE_DEPARTURES = 40;
 var CONNECTION_VISITS = 50;
-var LEG2_EXTRA_MINUTES = 90;
-var END_EXTRA_MINUTES = 150;
+var LEG_EXTRA_MINUTES = 90;
+var END_EXTRA_MINUTES = 60;
 var MAX_WINDOW_MINUTES = 360;
 var VISIT_BATCH = 4;
 var ALERT_BATCH = 6;
@@ -91,10 +91,6 @@ function unique(list, key) {
         seen[k] = true;
         return true;
     });
-}
-
-function values(object) {
-    return Object.keys(object).map(function (k) { return object[k]; });
 }
 
 function routeName(d) {
@@ -224,7 +220,6 @@ function buildRow(d, stop, minutes, cancelled, meters, extra, then, bw) {
     return row;
 }
 
-// The geolocation API is callback-based, so this is the one place a Promise is built by hand.
 async function locate() {
     var where = settings.location();
     if (!where.gps) {
@@ -328,17 +323,24 @@ async function fetchVisits(requests, routeIds) {
 
 function connectionRequests(c) {
     var w = windowMinutes();
-    var leg1 = c.legs[0];
-    var leg2 = c.legs[1];
-    var r = {
-        dep1: departuresAt(leg1.boardStopId),
-        arr1: { kind: "arrivals", stopId: leg1.alightStopId, window: isoMinutes(w + LEG2_EXTRA_MINUTES), limit: CONNECTION_VISITS },
-        dep2: { kind: "departures", stopId: leg2.boardStopId, window: isoMinutes(w + LEG2_EXTRA_MINUTES), limit: CONNECTION_VISITS }
-    };
-    if (leg2.alightStopId) {
-        r.arr2 = { kind: "arrivals", stopId: leg2.alightStopId, window: isoMinutes(w + END_EXTRA_MINUTES), limit: CONNECTION_VISITS };
+    var last = c.legs.length - 1;
+    function later(kind, stopId, extra) {
+        return { kind: kind, stopId: stopId, window: isoMinutes(w + extra), limit: CONNECTION_VISITS };
     }
-    return r;
+    return {
+        dep: c.legs.map(function (leg, i) {
+            return i === 0 ? departuresAt(leg.boardStopId) : later("departures", leg.boardStopId, i * LEG_EXTRA_MINUTES);
+        }),
+        arr: c.legs.map(function (leg, i) {
+            if (!leg.alightStopId) return null;
+            var extra = i === last ? i * LEG_EXTRA_MINUTES + END_EXTRA_MINUTES : (i + 1) * LEG_EXTRA_MINUTES;
+            return later("arrivals", leg.alightStopId, extra);
+        })
+    };
+}
+
+function requestList(lists) {
+    return lists.dep.concat(lists.arr).filter(Boolean);
 }
 
 function connectionRouteIds(c) {
@@ -348,46 +350,53 @@ function connectionRouteIds(c) {
 }
 
 async function solveConnection(c, requests, found) {
-    var stops = {};
-    Object.keys(requests).forEach(function (k) { stops[k] = found.visits[visitKey(requests[k])] || null; });
-    function arrivals(name) {
-        var stop = stops[name];
-        if (!stop) return null;
-        var list = stop.arrivals || [];
-        return { visits: list, full: list.length >= requests[name].limit };
+    function stopFor(r) {
+        return (r && found.visits[visitKey(r)]) || null;
     }
+    var stops = { dep: requests.dep.map(stopFor), arr: requests.arr.map(stopFor) };
+    var last = c.legs.length - 1;
     var data = {
-        dep1: stops.dep1 && stops.arr1 ? stops.dep1.departures || [] : null,
-        arr1: arrivals("arr1"),
-        dep2: stops.dep2 ? stops.dep2.departures || [] : null,
-        arr2: requests.arr2 ? arrivals("arr2") : null,
-        trips: {}
+        dep: stops.dep.map(function (stop, i) {
+            return stop && (i === last || stops.arr[i]) ? stop.departures || [] : null;
+        }),
+        arr: stops.arr.map(function (stop, i) {
+            if (!stop) return null;
+            var list = stop.arrivals || [];
+            return { visits: list, full: list.length >= requests.arr[i].limit };
+        }),
+        trips: c.legs.map(function () { return {}; })
     };
     var now = Date.now();
-    function finish(result) {
-        return { connection: c, stops: stops, routes: found.routes, result: result, now: now };
-    }
-    var first = connections.solve(c, data, now);
-    if (first.status !== connections.PENDING) return finish(first);
+    var result = connections.solve(c, data, now);
 
-    var change = { id: c.legs[0].alightStopId, stationId: stops.arr1.parentStation && stops.arr1.parentStation.id };
-    var leaves = {};
-    data.dep1.forEach(function (d) {
-        var when = connections.timeOf(d.departure);
-        if (d.trip && when) leaves[d.trip.id] = when.time;
-    });
-    var fields = first.needs.map(function (id) { return "trip(id: " + JSON.stringify(id) + ") { " + CHECK_TRIP_FIELDS + " }"; });
-    try {
-        var answer = await api.aliased({ t: fields });
-        first.needs.forEach(function (id, i) {
-            var trip = answer.t[i];
-            data.trips[id] = trip ? connections.arrivalInTrip(trip.stops, change, leaves[id] || 0) : "error";
+    while (result.status === connections.PENDING) {
+        var needs = result.needs;
+        var answer = null;
+        try {
+            answer = await api.aliased({ t: needs.map(function (n) {
+                return "trip(id: " + JSON.stringify(n.tripId) + ") { " + CHECK_TRIP_FIELDS + " }";
+            }) });
+        } catch (err) {
+            console.log("Connection check error: " + err);
+        }
+        needs.forEach(function (n, i) {
+            var trip = answer && answer.t[i];
+            if (!trip) {
+                data.trips[n.leg][n.tripId] = "error";
+                return;
+            }
+            var station = stops.arr[n.leg].parentStation;
+            var change = { id: c.legs[n.leg].alightStopId, stationId: station && station.id };
+            var leaves = 0;
+            data.dep[n.leg].forEach(function (d) {
+                var when = connections.timeOf(d.departure);
+                if (d.trip && d.trip.id === n.tripId && when) leaves = when.time;
+            });
+            data.trips[n.leg][n.tripId] = connections.arrivalInTrip(trip.stops, change, leaves);
         });
-    } catch (err) {
-        console.log("Connection check error: " + err);
-        first.needs.forEach(function (id) { data.trips[id] = "error"; });
+        result = connections.solve(c, data, now);
     }
-    return finish(connections.solve(c, data, now));
+    return { connection: c, stops: stops, routes: found.routes, result: result, now: now };
 }
 
 function legRoutes(solved, legIndex) {
@@ -408,37 +417,45 @@ function minuteByte(now, t) {
     return Math.min(P.NO_MINUTES - 1, connections.minutesFrom(now, t));
 }
 
-function statusText(status) {
+function statusText(status, legCount) {
     if (status === connections.NOT_FOUND) return "Stop not found";
     if (status === connections.ERROR) return "Couldn't check";
-    return "No connection soon";
+    return legCount > 1 ? "No connection soon" : "No trips soon";
+}
+
+function mainRoutes(solved) {
+    var pair = solved.result.pairs[0];
+    return solved.connection.legs.map(function (leg, i) {
+        return legRoutes(solved, i)[pair ? pair.runs[i].routeIndex : 0];
+    });
 }
 
 function connectionRow(solved) {
     var r = solved.result;
     var now = solved.now;
+    var legCount = solved.connection.legs.length;
     var leg1 = legRoutes(solved, 0).map(function (route) { return badgeOf(route); });
-    var leg2Routes = legRoutes(solved, 1);
+    var mainRoute = mainRoutes(solved)[legCount - 1];
+    var main = badgeOf(mainRoute);
     var pair = r.pairs[0];
-    var mainIndex = pair ? pair.leg2.routeIndex : 0;
-    var main = badgeOf(leg2Routes[mainIndex]);
     var info = INFO_FAVORITE | INFO_CONNECTION | INFO_NO_DELAY;
     var destination;
     if (pair) {
-        info |= (pair.leg1.live && pair.arrive.live && pair.leg2.live) ? INFO_LIVE : INFO_SCHEDULED;
-        destination = connections.leg2Line(pair, main.text, now);
+        var live = pair.runs.concat(pair.arrivals).every(function (x) { return x.live; });
+        info |= live ? INFO_LIVE : INFO_SCHEDULED;
+        destination = connections.pairLine(pair, main.text, now);
     } else {
         info |= INFO_NO_TRIPS;
-        destination = statusText(r.status);
+        destination = statusText(r.status, legCount);
     }
-    var badges = [Math.max(0, leg1.length - P.CONN_ROW_BADGES)];
+    var badges = [legCount, Math.max(0, leg1.length - P.CONN_ROW_BADGES)];
     leg1.slice(0, P.CONN_ROW_BADGES).forEach(function (b) { packBadge(badges, b); });
     return {
         name: main.text,
         place: connections.timesLine(r, function (i) { return leg1[i].text; }, now, P.CONN_ROW_BADGES),
-        time: pair ? connections.minutesFrom(now, pair.leg1.time) : 0,
+        time: pair ? connections.minutesFrom(now, pair.runs[0].time) : 0,
         destination: destination,
-        mode: MODE_CODES[leg2Routes[mainIndex].mode] || P.MODE_UNKNOWN,
+        mode: MODE_CODES[mainRoute.mode] || P.MODE_UNKNOWN,
         badgeText: main.text,
         badgeShape: main.shape,
         badgeColor: colors.toInt(main.color),
@@ -452,14 +469,14 @@ function connectionRow(solved) {
 
 function connectionLegs(solved) {
     var pair = solved.result.pairs[0];
-    if (!pair) return { trips: [null, null], entities: [null, null] };
+    if (!pair) return { trips: [], entities: [] };
     var c = solved.connection;
-    var runs = [pair.leg1.visit, pair.leg2.visit];
-    var boards = [solved.stops.dep1, solved.stops.dep2];
     return {
-        trips: runs.map(function (d, i) { return { id: d.trip && d.trip.id, stopName: boards[i].name, stopId: c.legs[i].boardStopId }; }),
-        entities: runs.map(function (d, i) {
-            return { stopId: c.legs[i].boardStopId, routeId: d.route && d.route.id, direction: directionOf(d) };
+        trips: pair.runs.map(function (run, i) {
+            return { id: run.visit.trip && run.visit.trip.id, stopName: solved.stops.dep[i].name, stopId: c.legs[i].boardStopId };
+        }),
+        entities: pair.runs.map(function (run, i) {
+            return { stopId: c.legs[i].boardStopId, routeId: run.visit.route && run.visit.route.id, direction: directionOf(run.visit) };
         })
     };
 }
@@ -468,60 +485,50 @@ function connectionDetail(solved) {
     var r = solved.result;
     var now = solved.now;
     var stops = solved.stops;
+    var legCount = solved.connection.legs.length;
     var saved = connectionLegs(solved).entities.map(function (e) { return !!e && favorites.has(e); });
     var leg1 = legRoutes(solved, 0).map(function (route) { return badgeOf(route); });
-    var leg2 = legRoutes(solved, 1).map(function (route) { return badgeOf(route); });
     var pair = r.pairs[0];
 
-    var leg1Bytes = [Math.min(leg1.length, P.MAX_LEG_ROUTES)];
+    var chips = [Math.min(leg1.length, P.MAX_LEG_ROUTES)];
     leg1.slice(0, P.MAX_LEG_ROUTES).forEach(function (b, i) {
         var run = r.leg1Next[i];
-        packBadge(leg1Bytes, b, [colors.toGColor8(b.background), run ? minuteByte(now, run.time) : P.NO_MINUTES]);
+        packBadge(chips, b, [colors.toGColor8(b.background), run ? minuteByte(now, run.time) : P.NO_MINUTES]);
     });
-    var main = leg2[pair ? pair.leg2.routeIndex : 0];
-    var leg2Bytes = [];
-    packBadge(leg2Bytes, main, [colors.toGColor8(main.background)]);
+
+    var legs = [];
+    mainRoutes(solved).forEach(function (route, i) {
+        var badge = badgeOf(route);
+        var run = pair && pair.runs[i];
+        var arrive = pair ? (i < legCount - 1 ? pair.arrivals[i] : pair.end) : null;
+        var fields = [];
+        fields[P.CONN_LEG_BACKGROUND] = colors.toGColor8(badge.background);
+        fields[P.CONN_LEG_DEPART] = run ? minuteByte(now, run.time) : 0;
+        fields[P.CONN_LEG_ARRIVE] = arrive ? minuteByte(now, arrive.time) : P.NO_MINUTES;
+        fields[P.CONN_LEG_WAIT] = pair && i > 0 ? Math.min(P.NO_MINUTES - 1, connections.waitMinutes(pair.waits[i - 1])) : 0;
+        fields[P.CONN_LEG_CHANGE] = i > 0 ? solved.connection.changeMinutes : 0;
+        fields[P.CONN_LEG_FLAGS] = (run && run.live ? P.CONN_FLAG_LIVE : 0) |
+            (arrive && arrive.live ? P.CONN_FLAG_ARRIVE_LIVE : 0) |
+            (saved[i] ? P.CONN_FLAG_FAVORITE : 0);
+        packBadge(legs, badge, fields);
+    });
 
     var times = [];
     times[P.CONN_TIMES_STATUS] = r.status;
-    times[P.CONN_TIMES_CHANGE] = solved.connection.changeMinutes;
-    if (pair) {
-        times[P.CONN_TIMES_LEAVE] = minuteByte(now, pair.leg1.time);
-        times[P.CONN_TIMES_ARRIVE] = minuteByte(now, pair.arrive.time);
-        times[P.CONN_TIMES_WAIT] = Math.min(P.NO_MINUTES - 1, connections.waitMinutes(pair.waitMs));
-        times[P.CONN_TIMES_LEG2] = minuteByte(now, pair.leg2.time);
-        times[P.CONN_TIMES_END] = pair.end ? minuteByte(now, pair.end.time) : P.NO_MINUTES;
-        times[P.CONN_TIMES_FLAGS] = (pair.leg1.live ? P.CONN_FLAG_LEG1_LIVE : 0) |
-            (pair.arrive.live ? P.CONN_FLAG_ARRIVE_LIVE : 0) |
-            (pair.leg2.live ? P.CONN_FLAG_LEG2_LIVE : 0) |
-            (pair.end && pair.end.live ? P.CONN_FLAG_END_LIVE : 0) |
-            (saved[0] ? P.CONN_FLAG_LEG1_FAVORITE : 0) |
-            (saved[1] ? P.CONN_FLAG_LEG2_FAVORITE : 0);
-        times[P.CONN_TIMES_LEG1_ROUTE] = pair.leg1.routeIndex;
-    } else {
-        times[P.CONN_TIMES_LEAVE] = 0;
-        times[P.CONN_TIMES_ARRIVE] = 0;
-        times[P.CONN_TIMES_WAIT] = 0;
-        times[P.CONN_TIMES_LEG2] = 0;
-        times[P.CONN_TIMES_END] = P.NO_MINUTES;
-        times[P.CONN_TIMES_FLAGS] = 0;
-        times[P.CONN_TIMES_LEG1_ROUTE] = P.NO_MINUTES;
-    }
+    times[P.CONN_TIMES_LEG1_ROUTE] = pair ? pair.runs[0].routeIndex : P.NO_MINUTES;
 
-    var names = [
-        stops.dep1 ? placeName(stops.dep1) : "",
-        stops.arr1 ? placeName(stops.arr1) : "",
-        pair ? headsignOf(pair.leg1.visit) : "",
-        pair ? headsignOf(pair.leg2.visit) : "",
-        stops.arr2 ? placeName(stops.arr2) : ""
-    ].map(function (n) { return cleanText(n, P.NAME_LEN); }).join("|");
+
+    var names = [stops.dep[0] ? placeName(stops.dep[0]) : ""];
+    solved.connection.legs.forEach(function (leg, i) {
+        names.push(pair ? headsignOf(pair.runs[i].visit) : "", stops.arr[i] ? placeName(stops.arr[i]) : "");
+    });
 
     return {
-        leg1: leg1Bytes,
-        leg2: leg2Bytes,
+        chips: chips,
+        legs: legs,
         times: times,
-        names: names,
-        status: pair ? "" : statusText(r.status)
+        names: names.map(function (n) { return cleanText(n, P.NAME_LEN); }).join("|"),
+        status: pair ? "" : statusText(r.status, legCount)
     };
 }
 
@@ -546,7 +553,7 @@ function favoriteRows(saved, perRow, found, solved) {
     saved.forEach(function (entry, i) {
         if (solved[i]) {
             var legs = connectionLegs(solved[i]);
-            ["dep1", "dep2"].forEach(function (k) { if (solved[i].stops[k]) addCredit(next.credits, solved[i].stops[k]); });
+            solved[i].stops.dep.forEach(function (stop) { if (stop) addCredit(next.credits, stop); });
             next.trips.push({ id: null, stopName: "" });
             next.entities.push(null);
             next.legTrips[i] = legs.trips;
@@ -583,7 +590,7 @@ async function favoritesData() {
     var perRow = saved.map(function (entry) {
         if (favorites.isConnection(entry)) {
             var lists = connectionRequests(entry);
-            requests = requests.concat(values(lists));
+            requests = requests.concat(requestList(lists));
             routeIds = routeIds.concat(connectionRouteIds(entry));
             return lists;
         }
@@ -602,7 +609,7 @@ async function connectionData(row) {
     var entry = favs.saved[row];
     if (!entry || !favorites.isConnection(entry)) throw "No connection in row " + row;
     var lists = connectionRequests(entry);
-    var found = await fetchVisits(values(lists), connectionRouteIds(entry));
+    var found = await fetchVisits(requestList(lists), connectionRouteIds(entry));
     var solved = await solveConnection(entry, lists, found);
     if (favs.saved[row] === entry) {
         var legs = connectionLegs(solved);
@@ -614,8 +621,8 @@ async function connectionData(row) {
 
 function connectionLeg(list, index) {
     var k = index - P.CONNECTION_INDEX_BASE;
-    var legs = list[k >> 1];
-    return legs ? legs[k & 1] : null;
+    var legs = list[Math.floor(k / P.MAX_LEGS)];
+    return (legs && legs[k % P.MAX_LEGS]) || null;
 }
 
 function toggleFavorite(index) {
