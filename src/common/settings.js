@@ -64,9 +64,16 @@ var current = (function () {
         window: pick("window", WINDOW),
         location: pick("location", LOCATIONS),
         walk: flag("walk"),
-        crowding: flag("crowding")
+        crowding: flag("crowding"),
+        quickLaunch: validQuickLaunch(saved.quickLaunch) ? saved.quickLaunch : { mode: P.QUICK_LAUNCH_FAVORITES, key: null }
     };
 })();
+
+function validQuickLaunch(q) {
+    if (!q) return false;
+    if (q.mode === P.QUICK_LAUNCH_ENTRY) return typeof q.key === "string";
+    return (q.mode === P.QUICK_LAUNCH_FAVORITES || q.mode === P.QUICK_LAUNCH_NEARBY) && q.key === null;
+}
 
 function save() {
     try {
@@ -116,6 +123,18 @@ function cycle(which) {
     else if (which === P.SETTING_CROWDING) current.crowding = !current.crowding;
     else if (which === P.SETTING_LOCATION && DEV_MODE) current.location = (current.location + 1) % LOCATIONS.length;
     save();
+}
+
+function quickLaunch() {
+    return current.quickLaunch;
+}
+
+function setQuickLaunch(next) {
+    if (!validQuickLaunch(next)) return false;
+    if (next.mode === current.quickLaunch.mode && next.key === current.quickLaunch.key) return false;
+    current.quickLaunch = { mode: next.mode, key: next.key };
+    save();
+    return true;
 }
 
 var KEYS = {
@@ -178,6 +197,8 @@ module.exports = {
     location: location,
     showWalk: showWalk,
     showCrowding: showCrowding,
+    quickLaunch: quickLaunch,
+    setQuickLaunch: setQuickLaunch,
     labels: labels,
     cycle: cycle,
     pageOptions: pageOptions,

@@ -93,10 +93,11 @@ function sendRefreshRequest() {
     enqueue({ "Do_Refresh": 1 });
 }
 
-function sendConfig(labels, favoriteCount) {
+function sendConfig(labels, favoriteCount, quickLaunch) {
     enqueue({
         "Config_Radius": labels.radius, "Config_Window": labels.window, "Config_Location": labels.location,
-        "Config_Walk": labels.walk, "Config_Crowding": labels.crowding, "Fav_Count": favoriteCount
+        "Config_Walk": labels.walk, "Config_Crowding": labels.crowding, "Fav_Count": favoriteCount,
+        "Quick_Launch": quickLaunch
     });
 }
 
@@ -110,14 +111,14 @@ function sendError(message) {
     enqueue({ "Error": message }, "nearby");
 }
 
-function sendFavorites(stops, attribution) {
+function sendFavorites(stops, attribution, quickRow) {
     enqueue({ "Fav_Reset": 1 }, "favorites");
     stops.forEach(function (stop) {
         var message = stopMessage(stop);
         message.Stop_List = 1;
         enqueue(message, "favorites");
     });
-    enqueue({ "Fav_Done": attribution || "" }, "favorites");
+    enqueue({ "Fav_Done": attribution || "", "Fav_Quick": quickRow }, "favorites");
 }
 
 function sendFavoritesError(message) {

@@ -153,7 +153,6 @@ function removeConnection(id) {
     return UNKNOWN;
 }
 
-// What an entry is, apart from its id, which a new connection doesn't have yet.
 function identity(entry) {
     if (!isConnection(entry)) return JSON.stringify([entry.stopId, entry.routeId, entry.direction]);
     return JSON.stringify([entry.legs.map(function (leg) {
@@ -161,11 +160,21 @@ function identity(entry) {
     }), entry.changeMinutes]);
 }
 
-// Puts the list in the given order. Entries the order doesn't mention stay, after the ones it does.
+function rowOf(entries, key) {
+    for (var i = 0; i < entries.length; i++) {
+        if (identity(entries[i]) === key) return i;
+    }
+    return -1;
+}
+
+function validEntry(entry) {
+    return isConnection(entry) ? validLegs(entry) : validFavorite(entry);
+}
+
 function reorder(order) {
     var rest = list.slice();
     var next = [];
-    order.filter(function (wanted) { return isConnection(wanted) ? validLegs(wanted) : validFavorite(wanted); })
+    order.filter(validEntry)
         .forEach(function (wanted) {
             var key = identity(wanted);
             for (var i = 0; i < rest.length; i++) {
@@ -199,6 +208,9 @@ module.exports = {
     addConnection: addConnection,
     removeConnection: removeConnection,
     isConnection: isConnection,
+    validEntry: validEntry,
+    identity: identity,
+    rowOf: rowOf,
     all: all,
     count: count,
     MAX: MAX,

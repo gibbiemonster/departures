@@ -605,6 +605,11 @@ async function favoritesData() {
     return favoriteRows(saved, perRow, found, solved);
 }
 
+function quickLaunchRow() {
+    var quick = settings.quickLaunch();
+    return quick.mode === P.QUICK_LAUNCH_ENTRY ? favorites.rowOf(favs.saved, quick.key) : -1;
+}
+
 async function connectionData(row) {
     var entry = favs.saved[row];
     if (!entry || !favorites.isConnection(entry)) throw "No connection in row " + row;
@@ -726,6 +731,7 @@ module.exports = {
     attribution: function () { return creditsLine(nearby.credits); },
     favoritesData: favoritesData,
     favoritesAttribution: function () { return creditsLine(favs.credits); },
+    quickLaunchRow: quickLaunchRow,
     toggleFavorite: toggleFavorite,
     connectionData: connectionData,
     loadAlerts: loadAlerts,

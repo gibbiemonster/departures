@@ -49,6 +49,7 @@ static bool s_next_ready;
 static bool s_loaded;
 static bool s_loading;
 static bool s_wanted;
+static bool s_open_entry;
 static time_t s_loaded_at;
 static char s_error[32];
 static int s_count;
@@ -151,19 +152,23 @@ static void open_row_menu(int row) {
     actions_open(root, PBL_IF_COLOR_ELSE(s_rows[row].stop.color, GColorBlack), row_menu_done);
 }
 
+static void open_row(int row) {
+    if (is_connection(&s_rows[row])) {
+        connection_show(row, &s_rows[row].stop, &s_rows[row].conn);
+        return;
+    }
+    detail_show(&s_rows[row].stop, FAVORITE_INDEX_BASE + row);
+}
+
 static void select_click(MenuLayer *menu, MenuIndex *index, void *data) {
     if (is_footer_row(index->row)) {
         return;
     }
-    if (is_connection(&s_rows[index->row])) {
-        connection_show(index->row, &s_rows[index->row].stop, &s_rows[index->row].conn);
-        return;
-    }
-    if (s_rows[index->row].stop.flags & STOP_NO_TRIPS) {
+    if (!is_connection(&s_rows[index->row]) && (s_rows[index->row].stop.flags & STOP_NO_TRIPS)) {
         open_row_menu(index->row);
         return;
     }
-    detail_show(&s_rows[index->row].stop, FAVORITE_INDEX_BASE + index->row);
+    open_row(index->row);
 }
 
 static void long_select_click(MenuLayer *menu, MenuIndex *index, void *data) {
@@ -293,6 +298,10 @@ static void window_appear(Window *window) {
     }
 }
 
+static void window_disappear(Window *window) {
+    s_open_entry = false;
+}
+
 static void window_unload(Window *window) {
     text_layer_destroy(s_message);
     edge_clicks_destroy(s_edges);
@@ -319,11 +328,31 @@ void favorites_show(void) {
     window_set_window_handlers(s_window, (WindowHandlers) {
         .load = window_load,
         .appear = window_appear,
+        .disappear = window_disappear,
         .unload = window_unload,
     });
     window_stack_push(s_window, true);
 }
 
+void favorites_show_entry(void) {
+    favorites_show();
+    s_open_entry = true;
+}
+
+static void open_entry(int row) {
+    if (!s_open_entry || !on_top()) {
+        return;
+    }
+    s_open_entry = false;
+    if (row < 0 || row >= s_num_rows) {
+        return;
+    }
+    menu_layer_set_selected_index(s_menu, MenuIndex(0, row), MenuRowAlignCenter, false);
+    update_edges();
+    if (is_connection(&s_rows[row]) || !(s_rows[row].stop.flags & STOP_NO_TRIPS)) {
+        open_row(row);
+    }
+}
 
 int favorites_count(void) {
     return s_count;
@@ -358,7 +387,7 @@ void favorites_add_stop(const TransitStop *stop, const char *place, const Connec
     copy_string(row->place, sizeof(row->place), place);
 }
 
-void favorites_done(const char *attribution) {
+void favorites_done(const char *attribution, int quick_row) {
     copy_string(s_next_attribution, sizeof(s_next_attribution), attribution);
     s_next_ready = true;
     s_loading = false;
@@ -368,6 +397,7 @@ void favorites_done(const char *attribution) {
     if (!s_window || on_top()) {
         apply_next();
     }
+    open_entry(quick_row);
     reminder_stops_loaded();
 }
 

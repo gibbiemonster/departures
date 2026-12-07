@@ -22,13 +22,14 @@
 
 
 void favorites_show(void);
+void favorites_show_entry(void);
 
 int favorites_count(void);
 void favorites_set_count(int count);
 
 void favorites_begin(void);
 void favorites_add_stop(const TransitStop *stop, const char *place, const ConnectionBadges *conn);
-void favorites_done(const char *attribution);
+void favorites_done(const char *attribution, int quick_row);
 void favorites_error(const char *message);
 
 void favorites_toggled(int index, int result);

@@ -23,6 +23,7 @@
 #include "favorites.h"
 #include "rows.h"
 #include "connection.h"
+#include "quick_launch.h"
 #include "ui.h"
 
 static bool has(DictionaryIterator *iter, uint32_t key) {
@@ -103,7 +104,7 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
     } else if (has(iter, MESSAGE_KEY_Fav_Reset)) {
         favorites_begin();
     } else if (has(iter, MESSAGE_KEY_Fav_Done)) {
-        favorites_done(string_at(iter, MESSAGE_KEY_Fav_Done));
+        favorites_done(string_at(iter, MESSAGE_KEY_Fav_Done), int_at(iter, MESSAGE_KEY_Fav_Quick, -1));
     } else if (has(iter, MESSAGE_KEY_Fav_Error)) {
         favorites_error(string_at(iter, MESSAGE_KEY_Fav_Error));
     } else if (has(iter, MESSAGE_KEY_Alerts_Update)) {
@@ -120,6 +121,9 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
         settings_set_labels(string_at(iter, MESSAGE_KEY_Config_Radius), string_at(iter, MESSAGE_KEY_Config_Window),
                             string_at(iter, MESSAGE_KEY_Config_Location), string_at(iter, MESSAGE_KEY_Config_Walk),
                             string_at(iter, MESSAGE_KEY_Config_Crowding));
+        if (has(iter, MESSAGE_KEY_Quick_Launch)) {
+            quick_launch_set_mode(int_at(iter, MESSAGE_KEY_Quick_Launch, QUICK_LAUNCH_FAVORITES));
+        }
         favorites_phone_ready();
     } else if (has(iter, MESSAGE_KEY_Attribution)) {
         transit_set_attribution(string_at(iter, MESSAGE_KEY_Attribution));
@@ -146,7 +150,7 @@ static void init(void) {
     app_message_open(512, 64);
     transit_init();
     if (launch_reason() == APP_LAUNCH_QUICK_LAUNCH) {
-        favorites_show();
+        quick_launch_open();
     }
     reminder_init();
 }

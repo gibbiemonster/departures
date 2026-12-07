@@ -151,7 +151,9 @@
       "Conn_Legs",
       "Conn_Times",
       "Conn_Names",
-      "Conn_Status"
+      "Conn_Status",
+      "Quick_Launch",
+      "Fav_Quick"
     ],
     "resources": {
       "media": [

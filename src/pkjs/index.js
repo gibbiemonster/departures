@@ -72,7 +72,7 @@ async function loadFavorites() {
     sender.clearQueue("favorites");
     try {
         var rows = await transit.favoritesData();
-        if (current()) sender.sendFavorites(rows, transit.favoritesAttribution());
+        if (current()) sender.sendFavorites(rows, transit.favoritesAttribution(), transit.quickLaunchRow());
     } catch (err) {
         if (!current()) return;
         console.log("Favorites error: " + err);
@@ -104,7 +104,7 @@ async function loadTrip(index) {
 }
 
 function sendConfig() {
-    sender.sendConfig(settings.labels(), favorites.count());
+    sender.sendConfig(settings.labels(), favorites.count(), settings.quickLaunch().mode);
 }
 
 Pebble.addEventListener("ready", function () {
@@ -163,6 +163,7 @@ function openConfig(token) {
         settings: settings.pageValues(),
         options: settings.pageOptions(),
         api: { key: token },
+        quickLaunch: pageQuickLaunch(saved),
         favorites: {
             max: P.MAX_FAVORITES,
             maxLegRoutes: P.MAX_LEG_ROUTES,
@@ -174,6 +175,26 @@ function openConfig(token) {
         }
     };
     Pebble.openURL(CONFIG_URL + "#" + encodeURIComponent(JSON.stringify(state)));
+}
+
+var QUICK_LAUNCH_NAMES = {};
+QUICK_LAUNCH_NAMES[P.QUICK_LAUNCH_FAVORITES] = "favorites";
+QUICK_LAUNCH_NAMES[P.QUICK_LAUNCH_NEARBY] = "nearby";
+QUICK_LAUNCH_NAMES[P.QUICK_LAUNCH_ENTRY] = "entry";
+
+function pageQuickLaunch(saved) {
+    var quick = settings.quickLaunch();
+    if (quick.mode !== P.QUICK_LAUNCH_ENTRY) return { mode: QUICK_LAUNCH_NAMES[quick.mode] };
+    var row = favorites.rowOf(saved, quick.key);
+    return row < 0 ? { mode: "favorites" } : { mode: "entry", entry: saved[row] };
+}
+
+function applyQuickLaunch(answer) {
+    if (!answer) return false;
+    if (answer.mode === "nearby") return settings.setQuickLaunch({ mode: P.QUICK_LAUNCH_NEARBY, key: null });
+    if (answer.mode === "favorites") return settings.setQuickLaunch({ mode: P.QUICK_LAUNCH_FAVORITES, key: null });
+    if (answer.mode !== "entry" || !favorites.validEntry(answer.entry)) return false;
+    return settings.setQuickLaunch({ mode: P.QUICK_LAUNCH_ENTRY, key: favorites.identity(answer.entry) });
 }
 
 function parseResponse(response) {
@@ -207,14 +228,19 @@ function applyPage(answer) {
         }
     });
     if (favorites.reorder(listOf(answer.order))) rowsChanged = true;
-    return { settings: settings.apply(answer.settings), rows: rowsChanged || starsChanged, stars: starsChanged };
+    return {
+        settings: settings.apply(answer.settings),
+        quickLaunch: applyQuickLaunch(answer.quickLaunch),
+        rows: rowsChanged || starsChanged,
+        stars: starsChanged
+    };
 }
 
 Pebble.addEventListener("webviewclosed", function (e) {
     var answer = parseResponse(e && e.response);
     if (!answer) return;
     var changed = applyPage(answer);
-    if (!changed.settings && !changed.rows) return;
+    if (!changed.settings && !changed.rows && !changed.quickLaunch) return;
     sendConfig();
     if (changed.settings || changed.stars) sender.sendRefreshRequest();
 });
