@@ -322,6 +322,7 @@ void detail_trip_stop(int index, int count, const char *name, int minutes, int f
         int away = minutes_to_my_stop();
         if (away >= 0) {
             reminder_retime(&s_stop->badge, s_stop->destination, away);
+            transit_retime_departure(s_stop, away);
         }
         if (s_names_changed) {
             s_names_changed = false;
@@ -1129,6 +1130,7 @@ void detail_show(const TransitStop *stop, int index) {
     }
     s_stop = stop;
     s_index = index;
+    transit_pick_departure(stop, index);
     s_trip_count = 0;
     s_trip_loaded = false;
     s_offset = 0;

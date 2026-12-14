@@ -460,7 +460,37 @@ static void empty_click_config(void *context) {
     window_long_click_subscribe(BUTTON_ID_DOWN, 0, empty_long_down_handler, NULL);
 }
 
+#define LOAD_TIMEOUT_MS 45000
+
+static AppTimer *s_watchdog;
+
+static void show_status(const char *error);
+
+static void watchdog_fired(void *data) {
+    s_watchdog = NULL;
+    if (s_num_stops == 0 && status_is_loading()) {
+        show_status("Couldn't load");
+    }
+}
+
+static void watchdog_stop(void) {
+    if (s_watchdog) {
+        app_timer_cancel(s_watchdog);
+        s_watchdog = NULL;
+    }
+}
+
+static void watchdog_start(void) {
+    watchdog_stop();
+    s_watchdog = app_timer_register(LOAD_TIMEOUT_MS, watchdog_fired, NULL);
+}
+
 static void show_status(const char *error) {
+    if (error) {
+        watchdog_stop();
+    } else {
+        watchdog_start();
+    }
     intro_finish();
     layer_set_hidden(s_hint_layer, true);
     if (error) {
@@ -478,6 +508,52 @@ static void hide_status(void) {
     edge_clicks_apply(s_edges);
 }
 
+#define PERSIST_KEY_PICKED 3
+
+typedef struct {
+    char badge[BADGE_LEN + 1];
+    char destination[NAME_LEN + 1];
+    time_t leaves;
+} Picked;
+
+static Picked s_picked;
+static time_t s_loaded_at;
+
+static void picked_load(void) {
+    if (persist_read_data(PERSIST_KEY_PICKED, &s_picked, sizeof(s_picked)) != (int)sizeof(s_picked)) {
+        memset(&s_picked, 0, sizeof(s_picked));
+    }
+}
+
+static bool picked_live(void) {
+    return s_picked.badge[0] && s_picked.leaves > time(NULL);
+}
+
+static bool is_picked(const TransitStop *stop) {
+    return strncmp(s_picked.badge, stop->badge.text, sizeof(s_picked.badge)) == 0 &&
+           strncmp(s_picked.destination, stop->destination, sizeof(s_picked.destination) - 1) == 0;
+}
+
+static void pick(const TransitStop *stop, time_t leaves) {
+    copy_string(s_picked.badge, sizeof(s_picked.badge), stop->badge.text);
+    copy_string(s_picked.destination, sizeof(s_picked.destination), stop->destination);
+    s_picked.leaves = leaves;
+}
+
+void transit_pick_departure(const TransitStop *stop, int index) {
+    if (!stop || (stop->flags & (STOP_CANCELLED | STOP_NO_TRIPS | STOP_CONNECTION))) {
+        return;
+    }
+    time_t listed = (index >= 0 && index < FAVORITE_INDEX_BASE && s_loaded_at) ? s_loaded_at : time(NULL);
+    pick(stop, listed + stop->next_time_minutes * 60);
+}
+
+void transit_retime_departure(const TransitStop *stop, int minutes_away) {
+    if (stop && minutes_away >= 0 && is_picked(stop)) {
+        pick(stop, time(NULL) + minutes_away * 60);
+    }
+}
+
 static bool s_refresh_pending;
 
 void transit_request_refresh(void) {
@@ -486,6 +562,18 @@ void transit_request_refresh(void) {
         return;
     }
     phone_send_retrying(MESSAGE_KEY_Do_Refresh, 1, 6, 500, NULL);
+}
+
+void transit_phone_connection(bool connected) {
+    if (s_num_stops > 0) {
+        return;
+    }
+    if (!connected) {
+        show_status("Couldn't load");
+    } else if (!status_is_loading()) {
+        show_status(NULL);
+        transit_request_refresh();
+    }
 }
 
 static void main_window_appear(Window *window) {
@@ -541,11 +629,14 @@ void transit_init(void) {
     s_notch_layer = notch_create(bounds, GColorWhite);
     layer_add_child(window_layer, s_notch_layer);
     window_set_click_config_provider(s_main_window, empty_click_config);
+    watchdog_start();
+    picked_load();
 
     window_stack_push(s_main_window, true);
 }
 
 void transit_deinit(void) {
+    watchdog_stop();
     intro_finish();
     scroller_destroy(s_scroller);
     s_scroller = NULL;
@@ -562,8 +653,6 @@ void transit_deinit(void) {
 
     window_destroy(s_main_window);
 }
-
-static time_t s_loaded_at;
 
 void transit_add_stop(const TransitStop *stop, const char *place) {
     if (s_num_stops == 0) {
@@ -665,6 +754,7 @@ void transit_reset(void) {
 }
 
 static void reveal_list(void) {
+    watchdog_stop();
     hide_status();
     menu_layer_reload_data(s_menu_layer);
     if (s_num_stops > 0) {
@@ -697,8 +787,26 @@ static void format_clock(char *buffer, size_t size, time_t when) {
     }
 }
 
+static bool add_slice(AppGlanceReloadSession *session, time_t leaves, const char *badge, const char *destination) {
+    char clock[10];
+    format_clock(clock, sizeof(clock), leaves);
+    char text[64];
+    snprintf(text, sizeof(text), "%s  %s to %s", clock, badge, destination);
+    AppGlanceSlice slice = {
+        .layout = { .icon = APP_GLANCE_SLICE_DEFAULT_ICON, .subtitle_template_string = text },
+        .expiration_time = leaves
+    };
+    return app_glance_add_slice(session, slice) == APP_GLANCE_RESULT_SUCCESS;
+}
+
 static void glance_reload(AppGlanceReloadSession *session, size_t limit, void *context) {
     time_t now = time(NULL);
+    time_t after = now;
+    size_t added = 0;
+    if (picked_live() && added < limit && add_slice(session, s_picked.leaves, s_picked.badge, s_picked.destination)) {
+        added++;
+        after = s_picked.leaves;
+    }
     int order[MAX_NEARBY_ROWS];
     int count = 0;
     for (int i = 0; i < s_num_stops; i++) {
@@ -712,32 +820,30 @@ static void glance_reload(AppGlanceReloadSession *session, size_t limit, void *c
         }
         order[at] = i;
     }
-    size_t added = 0;
     for (int k = 0; k < count && added < limit && added < GLANCE_SLICES; k++) {
         const TransitStop *stop = &s_stops[order[k]];
         time_t leaves = s_loaded_at + stop->next_time_minutes * 60;
-        if (leaves <= now) {
+        if (leaves <= after) {
             continue;
         }
-        char clock[10];
-        format_clock(clock, sizeof(clock), leaves);
-        char text[64];
-        snprintf(text, sizeof(text), "%s  %s to %s", clock, stop->badge.text, stop->destination);
-        AppGlanceSlice slice = {
-            .layout = { .icon = APP_GLANCE_SLICE_DEFAULT_ICON, .subtitle_template_string = text },
-            .expiration_time = leaves
-        };
-        if (app_glance_add_slice(session, slice) == APP_GLANCE_RESULT_SUCCESS) {
+        if (add_slice(session, leaves, stop->badge.text, stop->destination)) {
             added++;
         }
     }
 }
 
 void transit_update_glance(void) {
-    if (s_num_stops > 0) {
+    if (picked_live()) {
+        persist_write_data(PERSIST_KEY_PICKED, &s_picked, sizeof(s_picked));
+    }
+    if (s_num_stops > 0 || picked_live()) {
         app_glance_reload(glance_reload, NULL);
     }
 }
 #else
-void transit_update_glance(void) {}
+void transit_update_glance(void) {
+    if (picked_live()) {
+        persist_write_data(PERSIST_KEY_PICKED, &s_picked, sizeof(s_picked));
+    }
+}
 #endif

@@ -432,6 +432,23 @@ void favorites_toggled(int index, int result) {
     s_loaded_at = 0;
 }
 
+void favorites_phone_connection(bool connected) {
+    if (s_num_rows > 0) {
+        return;
+    }
+    if (!connected) {
+        s_loading = false;
+        copy_string(s_error, sizeof(s_error), "Couldn't load favorites");
+        refresh_view();
+    } else if (s_error[0]) {
+        s_error[0] = '\0';
+        refresh_view();
+        if (s_wanted) {
+            request();
+        }
+    }
+}
+
 void favorites_phone_ready(void) {
     if (s_wanted && !s_loaded) {
         request();

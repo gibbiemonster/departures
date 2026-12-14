@@ -28,6 +28,8 @@ void status_error(const char *message);
 
 void status_hide(void);
 
+bool status_is_loading(void);
+
 typedef void (*StatusDone)(void);
 
 void status_depart(StatusDone done);

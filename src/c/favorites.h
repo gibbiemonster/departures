@@ -35,6 +35,7 @@ void favorites_error(const char *message);
 void favorites_toggled(int index, int result);
 
 void favorites_phone_ready(void);
+void favorites_phone_connection(bool connected);
 
 TransitStop *favorites_stop_at(int row);
 bool favorites_open_departure(const char *badge_text, const char *destination);

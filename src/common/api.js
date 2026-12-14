@@ -18,6 +18,23 @@ var ROOT = "https://departures-api-282379823777.us-central1.run.app";
 
 var TOKEN_KEY = "apiToken";
 
+var REQUEST_TIMEOUT_MS = 15000;
+var NETWORK_ERROR = "Network error reaching " + ROOT;
+
+function offline() {
+    return typeof navigator !== "undefined" && navigator.onLine === false;
+}
+
+function withTimeout(promise, ms) {
+    var timer;
+    var timeout = new Promise(function (resolve, reject) {
+        timer = setTimeout(function () { reject(new Error("timed out after " + ms + "ms")); }, ms);
+    });
+    return Promise.race([promise, timeout]).then(
+        function (value) { clearTimeout(timer); return value; },
+        function (err) { clearTimeout(timer); throw err; });
+}
+
 var ROUTE_FIELDS = "id name mode badge { text shape color textColor backgroundColor }";
 
 var DEPARTURE_FIELDS =
@@ -32,18 +49,19 @@ var STOP_FIELDS = "id name parentStation { id name } feed { org { attribution } 
 async function post(path, token, payload) {
     var headers = { "Content-Type": "application/json" };
     if (token) headers["X-Api-Key"] = token;
-    var res;
+    if (offline()) throw NETWORK_ERROR;
     try {
-        res = await fetch(ROOT + path, {
+        return await withTimeout(fetch(ROOT + path, {
             method: "POST",
             headers: headers,
             body: payload === undefined ? "" : JSON.stringify(payload)
-        });
+        }).then(function (res) {
+            return res.text().then(function (text) { return { status: res.status, text: text }; });
+        }), REQUEST_TIMEOUT_MS);
     } catch (err) {
         console.log("fetch failed: " + (err && (err.name + ": " + err.message)));
-        throw "Network error reaching " + ROOT;
+        throw NETWORK_ERROR;
     }
-    return { status: res.status, text: await res.text() };
 }
 
 var registering = null;

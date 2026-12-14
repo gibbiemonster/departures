@@ -70,5 +70,10 @@ void transit_dismiss_hint(void);
 
 void transit_update_glance(void);
 
+void transit_pick_departure(const TransitStop *stop, int index);
+void transit_retime_departure(const TransitStop *stop, int minutes_away);
+
+void transit_phone_connection(bool connected);
+
 typedef const TransitStop *(*StopAt)(int i);
 int find_departure(StopAt at, int count, const char *badge_text, const char *destination);

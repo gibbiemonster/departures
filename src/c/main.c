@@ -144,6 +144,11 @@ static void outbox_failed(DictionaryIterator *iter, AppMessageResult reason, voi
     APP_LOG(APP_LOG_LEVEL_ERROR, "Outbox send failed: %d", (int)reason);
 }
 
+static void phone_connection(bool connected) {
+    transit_phone_connection(connected);
+    favorites_phone_connection(connected);
+}
+
 static void init(void) {
     app_message_register_inbox_received(inbox_received);
     app_message_register_outbox_failed(outbox_failed);
@@ -152,10 +157,15 @@ static void init(void) {
     if (launch_reason() == APP_LAUNCH_QUICK_LAUNCH) {
         quick_launch_open();
     }
+    connection_service_subscribe((ConnectionHandlers) { .pebble_app_connection_handler = phone_connection });
+    if (!connection_service_peek_pebble_app_connection()) {
+        phone_connection(false);
+    }
     reminder_init();
 }
 
 static void deinit(void) {
+    connection_service_unsubscribe();
     transit_update_glance();
     transit_deinit();
     app_message_deregister_callbacks();

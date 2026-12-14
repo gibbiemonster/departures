@@ -259,6 +259,10 @@ void status_error(const char *message) {
     }
 }
 
+bool status_is_loading(void) {
+    return s_layer && !layer_get_hidden(s_layer) && s_kind == KIND_LOADING && !s_depart_done;
+}
+
 void status_depart(StatusDone done) {
     if (s_layer && !layer_get_hidden(s_layer) && s_kind == KIND_LOADING) {
         uint32_t earliest = s_start + MIN_SHOWN_MS;
